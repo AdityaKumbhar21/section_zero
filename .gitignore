@@ -28,3 +28,10 @@ build/
 
 # OS
 .DS_Store
+# Secrets
+.env
+
+# Generated / downloaded data (rebuilt by scripts)
+backend/data/raw/
+backend/data/parsed/
+.venv/
