@@ -1,0 +1,25 @@
+{
+  "_about": "Formulas the PDF prints as pictures (Act) or as scrambled stacked fractions (Rules). Read from the official PDF pages and typed by hand. Applied by apply_manual_fixes.py after parsing. 'after' = insert the formula on a new line after this text (whitespace-insensitive); 'occurrence' = which match, counting from 1; 'find_regex' + 'replace' = fix text that came out scrambled.",
+  "act_2025": [
+    {"number": "2", "after": "in cases other than those referred to in item (A) or (B),—", "insert": "N = K × (L / M)", "note": "Section 2(35), definition of demerger: amount N of general or multipurpose borrowings"},
+    {"number": "19", "after": "calculated as under:—", "insert": "Amount = 1/2 × (A × B)", "note": "Section 19 Table Sl. No. 6(c): half month's salary for each completed year of service"},
+    {"number": "39", "after": "shall be determined as under:—", "insert": "A × (B / C)", "note": "Section 39(3): reduction from actual cost for subsidy not directly relatable to the asset"},
+    {"number": "64", "after": "for predecessor co-operative bank:—", "insert": "(A × B) / C", "note": "Section 64(2)(i)"},
+    {"number": "64", "after": "for successor co-operative bank or converted banking company:—", "insert": "(A × D) / C", "note": "Section 64(2)(ii)"},
+    {"number": "73", "after": "Computed as per the following formula:—", "occurrence": 1, "insert": "X = (A × B) / C", "note": "Section 73 Table Sl. No. 11: units in segregated portfolio"},
+    {"number": "73", "after": "Computed as per the following formula:—", "occurrence": 2, "insert": "X = (A × B) / C", "note": "Section 73 Table Sl. No. 14: shares in resulting company after demerger"},
+    {"number": "99", "after": "shall be as follows:—", "insert": "A = B × (C / D)", "note": "Section 99(2): income from assets transferred to spouse or son's wife invested in business"},
+    {"number": "229", "after": "as per the following formula:—", "occurrence": 1, "insert": "D = A × B / (B + C)\nE = A × C / (B + C)", "note": "Section 229(2): split of written down value into qualifying and other assets"},
+    {"number": "229", "after": "as per the following formula:—", "occurrence": 2, "insert": "A = B × (C / D)", "note": "Section 229(4)(a): qualifying asset moved to other use"},
+    {"number": "229", "after": "as per the following formula:—", "occurrence": 3, "insert": "E = F × (G / I)", "note": "Section 229(4)(b): other asset moved to tonnage tax business"},
+    {"number": "304", "after": "shall be determined as follows:—", "insert": "(A / B) × C", "note": "Section 304(4): beneficiary's share of chargeable income of a trust"}
+  ],
+  "rules_2026": [
+    {"number": "12", "find_regex": "A\\s*×\\s*B\\s+C(?=\\s*\\n?\\s*Where)", "replace": "A × (B / C)", "note": "Rule 12(1): stacked fraction A × B/C came out as 'A × B C'"},
+    {"number": "189", "find_regex": "\\(A\\s*\\+\\s*B\\s*[–-]\\s*L\\)\\s*×\\s*\\(PV\\)\\s*\\(PE\\)", "replace": "(A + B – L) × (PV / PE)", "note": "Rule 189(2)(I)(b): stacked fraction (PV)/(PE) came out on two lines"}
+  ],
+  "_checked_no_change_needed": {
+    "rules_2026": ["11", "16", "20", "50", "53", "57", "59", "73", "81", "135", "139", "140", "141", "143"],
+    "why": "These formulas are printed as ordinary text and came through correctly (e.g. rule 16: TP = (PC/2) × R + (PC1 + TP1) × R). They were flagged only because they contain '=' or the word 'formula'."
+  }
+}
