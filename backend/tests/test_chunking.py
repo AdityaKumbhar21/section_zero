@@ -130,6 +130,31 @@ def test_definitions_split_one_chunk_per_term():
     assert [p.defined_term for p in pieces] == [f"term{i}" for i in range(1, 7)]
 
 
+def test_an_oversized_lead_in_is_not_repeated_into_every_chunk():
+    """Rule 158 sub-rule (7) put two whole tables before its first clause.
+
+    "Everything before the first item" is only a lead-in if it is a sentence, so
+    anything over a quarter of the budget goes in once as its own chunk instead
+    of being stamped onto each of its 46 siblings (which inflated that rule 15.9x).
+    """
+    fake_lead = "Some introduction followed by a whole table:\n" + "table cell " * 300
+    body = fake_lead + "\n" + "\n".join(f"({c}) " + "word " * 30 for c in "abcdefgh")
+    pieces = split_subsections("158. (7) " + body, budget=120, count=count)
+
+    repeats = sum(p.text.count("Some introduction followed by a whole table") for p in pieces)
+    assert repeats == 1, f"the oversized lead-in was repeated {repeats} times"
+    # And nothing is lost: the clauses are all still there.
+    joined = " ".join(p.text for p in pieces)
+    assert all(f"({c})" in joined for c in "abcdefgh")
+
+
+def test_a_short_lead_in_is_still_repeated():
+    body = "\n".join(f"({c}) " + "word " * 30 for c in "abcdef")
+    pieces = split_subsections("9. (1) For the purposes of this rule,—\n" + body, budget=120, count=count)
+    assert len(pieces) > 1
+    assert all("For the purposes of this rule,—" in p.text for p in pieces)
+
+
 def test_opening_text_that_is_not_a_lead_in_is_not_repeated():
     # No trailing dash: ordinary opening prose, which belongs to its own chunk.
     text = "9. This section applies to companies.\n" + "\n".join(
@@ -229,6 +254,32 @@ def test_table_record_produces_row_chunks():
     chunks = route(rec, limit=700, count=count)
     assert any(c.chunk_type == TABLE_ROW for c in chunks)
     assert any(c.chunk_id.endswith("row-1") for c in chunks)
+
+
+def test_content_hash_is_per_chunk_and_parent_hash_is_shared():
+    import hashlib
+
+    text = "9. In this Act,—\n" + "\n".join(f"({i}) " + "word " * 80 for i in range(1, 9))
+    rec = record(text=text, content_hash="RECORDHASH")
+    chunks = route(rec, limit=120, count=count)
+    assert len(chunks) > 1
+
+    # Each chunk hashes what is actually embedded, header included.
+    assert len({c.content_hash for c in chunks}) == len(chunks)
+    for c in chunks:
+        assert c.content_hash == hashlib.sha256(c.embed_text.encode("utf-8")).hexdigest()
+
+    # The record's hash is kept separately, so "has the source changed?" and
+    # "has this chunk changed?" stay separate questions.
+    assert {c.parent_content_hash for c in chunks} == {"RECORDHASH"}
+
+
+def test_breadcrumb_change_alone_changes_the_content_hash():
+    """A heading fix moves no body text, but it does change what gets embedded."""
+    before = route(record(), limit=700, count=count)[0]
+    after = route(record(heading="A corrected heading."), limit=700, count=count)[0]
+    assert before.text == after.text
+    assert before.content_hash != after.content_hash
 
 
 def test_chunk_converts_to_a_langchain_document():
