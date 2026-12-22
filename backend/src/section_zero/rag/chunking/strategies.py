@@ -282,23 +282,40 @@ def split_subsections(
     return pieces
 
 
-def fallback_split(text: str, budget: int, count: TokenCounter) -> list[str]:
+def fallback_split(
+    text: str, budget: int, count: TokenCounter, overlap: int = 0
+) -> list[str]:
     """Last resort: LangChain's recursive splitter, measured in tokens.
 
     Separators prefer a bracketed enumerator, then a line, then a clause break,
-    then a sentence. Overlap is zero: fragments repeat their lead-in instead,
-    which keeps citations exact and avoids the same sentence being indexed twice.
+    then a sentence. Overlap defaults to zero: structural fragments repeat their
+    lead-in instead, which keeps each sentence in exactly one chunk and so keeps
+    citations exact. The parameter exists so the eval can measure whether
+    overlap earns its duplication (see --overlap on build_chunks.py).
     """
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=budget,
-        chunk_overlap=0,
+        chunk_overlap=overlap,
         length_function=count,
         separators=["\n(", "\n", "; ", ". ", " "],
         keep_separator=True,
     )
     return [p.strip() for p in splitter.split_text(text) if p.strip()]
+
+
+def baseline_split(
+    text: str, budget: int, count: TokenCounter, overlap: int = 0
+) -> list[Piece]:
+    """The control arm: fixed-size recursive splitting, blind to structure.
+
+    No routing, no table rows, no per-definition chunks, no repeated lead-in --
+    what you get from RecursiveCharacterTextSplitter alone. This is the thing the
+    structural chunker has to beat on retrieval, and it only means anything if it
+    is a fair baseline, so it keeps the same token limit and the same separators.
+    """
+    return [Piece(part, FALLBACK) for part in fallback_split(text, budget, count, overlap)]
 
 
 def whole_piece(record_text: str) -> list[Piece]:

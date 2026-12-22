@@ -291,6 +291,47 @@ def test_chunk_converts_to_a_langchain_document():
     assert "text" not in doc.metadata        # body is the page_content, not metadata
 
 
+# --- eval arms ---------------------------------------------------------------
+
+def test_baseline_strategy_ignores_structure():
+    """The control arm: fixed-size cuts only, so no structural chunk types."""
+    text = "2. In this Act,—\n" + "\n".join(
+        f'({i}) "term{i}" means ' + "word " * 40 for i in range(1, 9)
+    )
+    rec = record(number="2", text=text)
+    structural = route(rec, limit=120, count=count)
+    baseline = route(rec, limit=120, count=count, strategy="baseline")
+
+    assert {c.chunk_type for c in structural} == {DEFINITION}
+    assert {c.chunk_type for c in baseline} == {"fallback"}
+    assert all(c.n_tokens <= 120 for c in baseline)
+    assert len({c.chunk_id for c in baseline}) == len(baseline)
+
+
+def test_no_headers_leaves_the_body_as_the_embedded_text():
+    rec = record()
+    with_h = route(rec, limit=700, count=count)[0]
+    without = route(rec, limit=700, count=count, with_headers=False)[0]
+
+    assert with_h.header and with_h.embed_text != with_h.text
+    assert without.header == ""
+    assert without.embed_text == without.text
+    assert with_h.text == without.text          # same body, different embedded text
+    assert with_h.content_hash != without.content_hash
+
+
+def test_overlap_only_affects_the_recursive_cuts():
+    text = "9. " + "word " * 400                 # no structure: recursive splitter
+    plain = route(record(text=text), limit=120, count=count, strategy="baseline")
+    lapped = route(record(text=text), limit=120, count=count, strategy="baseline", overlap=40)
+    assert sum(c.n_tokens for c in lapped) > sum(c.n_tokens for c in plain)
+
+
+def test_unknown_strategy_is_rejected():
+    with pytest.raises(ValueError, match="unknown strategy"):
+        route(record(), limit=700, count=count, strategy="nonsense")
+
+
 # --- validation -------------------------------------------------------------
 
 def test_validation_flags_oversize_and_duplicates():

@@ -33,7 +33,7 @@ from .models import (
     Chunk,
     TokenCounter,
 )
-from .strategies import Piece, split_subsections, whole_piece
+from .strategies import Piece, baseline_split, split_subsections, whole_piece
 from ..ingestion.parse_tables import parse_table
 
 # A table is split by row only when it accounts for at least this share of its
@@ -150,19 +150,30 @@ def _enforce_budget(
     return out
 
 
-def route(record: dict, limit: int, count: TokenCounter) -> list[Chunk]:
+def route(
+    record: dict,
+    limit: int,
+    count: TokenCounter,
+    *,
+    strategy: str = "structural",
+    with_headers: bool = True,
+    overlap: int = 0,
+) -> list[Chunk]:
     """Turn one parsed record into chunks, none of them over the limit.
 
-    The budget subtracted from the limit is the context header, which is
-    embedded with the body. The header is only known in full once a piece exists
-    (it ends with that piece's trail, e.g. '(1)(i)-(x)'), so a first pass uses
-    the header without a trail and the result is re-cut if any chunk came out
-    over. In practice one extra pass settles it for a handful of records.
+    ``strategy="baseline"`` is the eval's control arm: recursive fixed-size
+    splitting with no structural routing. ``with_headers=False`` drops the
+    context header, which isolates how much of the retrieval score the
+    breadcrumb is responsible for. Both exist so the four arms in the eval plan
+    come from one code path and differ only in these switches.
     """
-    budget = max(64, limit - count(context_header(record)) - 8)
+    header_cost = count(context_header(record)) + 8 if with_headers else 0
+    budget = max(64, limit - header_cost)
 
     for _ in range(4):
-        chunks = _build(record, budget, limit, count)
+        chunks = _build(
+            record, budget, count, strategy=strategy, with_headers=with_headers, overlap=overlap
+        )
         worst = max((c.n_tokens for c in chunks), default=0)
         if worst <= limit:
             return chunks
@@ -170,7 +181,22 @@ def route(record: dict, limit: int, count: TokenCounter) -> list[Chunk]:
     return chunks
 
 
-def _build(record: dict, budget: int, limit: int, count: TokenCounter) -> list[Chunk]:
+def _build(
+    record: dict,
+    budget: int,
+    count: TokenCounter,
+    *,
+    strategy: str,
+    with_headers: bool,
+    overlap: int,
+) -> list[Chunk]:
+    if strategy == "baseline":
+        return _to_chunks(
+            record, baseline_split(record["text"], budget, count, overlap), count, with_headers
+        )
+    if strategy != "structural":
+        raise ValueError(f"unknown strategy: {strategy!r} (structural | baseline)")
+
     pieces: list[Piece] | None = None
     if "TABLE" in record["text"]:
         pieces = _table_pieces(record, budget, count)
@@ -188,10 +214,12 @@ def _build(record: dict, budget: int, limit: int, count: TokenCounter) -> list[C
             Piece(part, FALLBACK) for part in fallback_split(record["text"], budget, count)
         ]
 
-    return _to_chunks(record, _enforce_budget(pieces, budget, count), count)
+    return _to_chunks(record, _enforce_budget(pieces, budget, count), count, with_headers)
 
 
-def _to_chunks(record: dict, pieces: list[Piece], count: TokenCounter) -> list[Chunk]:
+def _to_chunks(
+    record: dict, pieces: list[Piece], count: TokenCounter, with_headers: bool = True
+) -> list[Chunk]:
     pid = parent_id(record)
     total = len(pieces)
     chunks: list[Chunk] = []
@@ -206,7 +234,7 @@ def _to_chunks(record: dict, pieces: list[Piece], count: TokenCounter) -> list[C
         else:
             seen[suffix] = 1
 
-        header = context_header(record, piece.trail)
+        header = context_header(record, piece.trail) if with_headers else ""
         chunk = Chunk(
             chunk_id=chunk_id(record, suffix),
             parent_id=pid,
@@ -245,8 +273,21 @@ def _suffix(piece: Piece, index: int, total: int) -> str:
     return f"p{index}"
 
 
-def route_all(records: list[dict], limit: int, count: TokenCounter) -> list[Chunk]:
+def route_all(
+    records: list[dict],
+    limit: int,
+    count: TokenCounter,
+    *,
+    strategy: str = "structural",
+    with_headers: bool = True,
+    overlap: int = 0,
+) -> list[Chunk]:
     chunks: list[Chunk] = []
     for record in records:
-        chunks.extend(route(record, limit, count))
+        chunks.extend(
+            route(
+                record, limit, count,
+                strategy=strategy, with_headers=with_headers, overlap=overlap,
+            )
+        )
     return chunks
