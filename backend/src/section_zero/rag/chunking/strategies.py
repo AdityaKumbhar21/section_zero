@@ -39,8 +39,16 @@ DEFINITION_OPENER = re.compile(r'^\s*["\u201c]')
 DEFINED_TERM = re.compile(r'^\s*["\u201c]([^"\u201d]+)["\u201d]')
 # The unit's own number at the head of its first line: "206. ", "94 . ", "[12A. ".
 UNIT_PREFIX = re.compile(r"^\[?\d+[A-Z]*\s*\.\s*")
-# A lead-in sentence introducing a list ends with an em-dash.
+# A lead-in sentence introducing a list ends with an em-dash or a colon.
 LEAD_IN_END = re.compile(r"[—–:-]\s*$")
+
+# A lead-in is repeated into every chunk of a list, so it must be a *sentence*.
+# "Everything before the first item" is not always one: rule 158 sub-rule (7)
+# puts two whole tables there, 1,437 tokens against a ~670-token budget, and
+# repeating that in front of each of its 46 clauses inflated the rule 15.9x.
+# Anything over this share of the budget is treated as content, not as an
+# introduction, and becomes its own chunk instead of being stamped on siblings.
+LEAD_IN_MAX_SHARE = 0.25
 
 
 @dataclass
@@ -92,6 +100,32 @@ def _with_lead(lead: str, body: str) -> str:
     return f"{lead}\n{body}" if lead else body
 
 
+def lead_in_budget(budget: int, share: float = LEAD_IN_MAX_SHARE) -> int:
+    return max(16, int(budget * share))
+
+
+def is_lead_in(text: str, budget: int, count: TokenCounter) -> bool:
+    """A lead-in introduces the list below it (ends with a dash or colon) and is
+    short enough to repeat in every chunk of that list."""
+    return bool(text) and bool(LEAD_IN_END.search(text)) and count(text) <= lead_in_budget(budget)
+
+
+def _split_lead(
+    lead: str, inner: str, budget: int, count: TokenCounter
+) -> tuple[str, str]:
+    """Split introductory text into (repeated, standalone).
+
+    ``repeated`` is prepended to every chunk of the list; ``standalone`` is text
+    that only looked like an introduction and must stand as its own chunk.
+    """
+    combined = "\n".join(part for part in (lead, inner) if part).strip()
+    if is_lead_in(combined, budget, count):
+        return combined, ""
+    if is_lead_in(lead, budget, count):
+        return lead, inner.strip()
+    return "", combined
+
+
 def _fits(text: str, budget: int, count: TokenCounter) -> bool:
     return count(text) <= budget
 
@@ -132,16 +166,26 @@ def split_definitions(
 def split_clauses(lead: str, body: str, budget: int, count: TokenCounter) -> list[Piece]:
     """Split an oversized block at its clauses '(a)', '(b)'; then fall back."""
     inner_lead, clauses = parse_blocks(body, CLAUSE_MARKER)
-    combined_lead = "\n".join(p for p in (lead, inner_lead) if p).strip()
     if not clauses:
         return [
             Piece(t, FALLBACK) for t in fallback_split(_with_lead(lead, body), budget, count)
         ]
 
+    repeated_lead, standalone = _split_lead(lead, inner_lead, budget, count)
+
     pieces: list[Piece] = []
+    # Text that only looked like an introduction goes in once, as its own chunk.
+    if standalone:
+        if _fits(standalone, budget, count):
+            pieces.append(Piece(standalone, CLAUSE))
+        else:
+            pieces.extend(
+                Piece(part, FALLBACK) for part in fallback_split(standalone, budget, count)
+            )
+
     for group in _group_to_budget(
         [(f"({label})", f"({label}) {text}") for label, text in clauses],
-        combined_lead,
+        repeated_lead,
         budget,
         count,
     ):
@@ -205,9 +249,9 @@ def split_subsections(
         return None
 
     # A lead-in only counts as one if it introduces the list (ends with a dash
-    # or colon); otherwise it is ordinary opening text and belongs to the first
-    # group alone, not repeated into every chunk.
-    repeated_lead = lead if LEAD_IN_END.search(lead) else ""
+    # or colon) and is short enough to repeat; otherwise it is ordinary opening
+    # text or content, and belongs to one chunk alone.
+    repeated_lead = lead if is_lead_in(lead, budget, count) else ""
     if lead and not repeated_lead:
         blocks = [("", lead)] + blocks
 
