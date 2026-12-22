@@ -52,6 +52,14 @@ SECTION_START = re.compile(r"^\[?(\d+[A-Z]*)\s*\.(?!\s*[—–-])(?=\s|$|[A-Z(\[
 # Part headers inside a chapter: "3.—Representative assessees—Special cases".
 # A number, a dot, then a dash: never a section number.
 PART_HEADER = re.compile(r"^\[?(\d+[A-Z]?)\s*\.\s*[—–-]+\s*(.+)$")
+# A lettered sub-part header, printed on its own line above the section heading:
+# "A.—Incomes not to be included in total income". PART_HEADER only matches the
+# numbered kind, so without this the line gets glued onto the heading below it.
+SUBPART_HEADER = re.compile(r"^([A-Z])\s*\.\s*[—–-]+\s*(.+)$")
+# "PART A" on its own line: a division *inside* a schedule, printed above the
+# schedule's title. It is all-capitals like the title, so the title scan in
+# parse_schedule would otherwise swallow it ("PART A RECOGNISED PROVIDENT FUNDS").
+SCHEDULE_PART = re.compile(r"^PART\s+([A-Z])$")
 # Schedules: "SCHEDULE II" (also "SCHEDULE-II"), "[See section 11]", an all-caps title.
 SCHEDULE = re.compile(r"^SCHEDULE\s*[-–—]?\s*([IVXLC]+)\b")
 SEE_SECTION = re.compile(r"^\[\s*See\s+(.*?)\]$", re.IGNORECASE)
@@ -163,14 +171,28 @@ def parse_schedule(group: dict, start: int) -> dict:
     if i < len(lines) and SEE_SECTION.match(lines[i]):
         see = SEE_SECTION.match(lines[i]).group(1)
         i += 1
+    # A schedule may open on a division label, e.g. Schedule XI prints
+    # "PART A" then "RECOGNISED PROVIDENT FUNDS". The label is not part of the
+    # title: it goes back to the top of the body, where "PART B" and "PART C"
+    # already sit, so every division of the schedule is marked the same way.
+    part_lines = []
+    while i < len(lines) and SCHEDULE_PART.match(lines[i]):
+        part_lines.append(lines[i])
+        i += 1
+
     title_lines = []
-    while i < len(lines) and lines[i].upper() == lines[i] and re.search(r"[A-Z]", lines[i]):
+    while (
+        i < len(lines)
+        and lines[i].upper() == lines[i]
+        and re.search(r"[A-Z]", lines[i])
+        and not SCHEDULE_PART.match(lines[i])
+    ):
         title_lines.append(lines[i])  # titles are in capitals, sometimes over 2 lines
         i += 1
     # Body lines are kept as they are: schedules are mostly tables, and joining
     # wrapped lines across table columns would scramble them. Chunk them later
     # by "Sl. No." row or by paragraph.
-    body, footnotes, _ = split_footnotes(lines[i:])
+    body, footnotes, _ = split_footnotes(part_lines + lines[i:])
     text = "\n".join(body)
     return {
         "doc": "act_2025",
@@ -271,14 +293,19 @@ def parse_section(group: dict) -> dict:
 
     # Part header ("3.—Representative assessees—Special cases"), if any.
     part_number = part_title = ""
+    sub_part_letter = sub_part_title = ""
     for ln in lines[:start]:
         m = PART_HEADER.match(ln)
         if m:
             part_number, part_title = m.group(1), m.group(2).strip()
+        m = SUBPART_HEADER.match(ln)
+        if m:
+            sub_part_letter, sub_part_title = m.group(1), m.group(2).strip()
 
     heading_lines = []
     for ln in reversed(lines[:start]):
-        if (CHAPTER.match(ln) or PART_HEADER.match(ln) or ln == chapter_title
+        if (CHAPTER.match(ln) or PART_HEADER.match(ln) or SUBPART_HEADER.match(ln)
+                or ln == chapter_title
                 or ln.startswith(("[AS AMENDED", "BE it enacted", "An Act to"))):
             break
         heading_lines.insert(0, ln)
@@ -303,6 +330,8 @@ def parse_section(group: dict) -> dict:
         "chapter_title": chapter_title,
         "part_number": part_number,        # e.g. "3" for "3.—Representative assessees..."
         "part_title": part_title,
+        "sub_part_letter": sub_part_letter,  # e.g. "A" for "A.—Incomes not to be included..."
+        "sub_part_title": sub_part_title,
         "text": text,
         "footnotes": footnotes,
         "has_table": "TABLE" in text,
@@ -336,6 +365,9 @@ def validate(all_records: list[dict]) -> None:
     bad_pages = [r["number"] for r in records if not r["page_count_ok"]]
     if bad_pages:
         problems.append(f"page count differs from footer: {bad_pages[:20]}")
+    no_chapter = [r["number"] for r in records if not r["chapter_number"].strip()]
+    if no_chapter:
+        problems.append(f"no chapter after forward-fill: {no_chapter[:20]}")
     no_heading = [r["number"] for r in records if not r["heading"]]
     if no_heading:
         problems.append(f"no heading found: {no_heading[:20]}")
@@ -346,6 +378,53 @@ def validate(all_records: list[dict]) -> None:
         print("  -", p)
     if not problems:
         print("no problems found")
+
+
+def forward_fill_structure(records: list[dict]) -> None:
+    """Carry chapter / part / sub-part headings down the section sequence.
+
+    Each section is printed on its own page, and the chapter header appears only
+    on the page where the chapter *starts* -- so straight out of the parse only
+    23 of 537 sections know which chapter they are in. Sections come in document
+    order, so the heading last seen applies until another replaces it. A new
+    chapter clears the part and sub-part beneath it; a new part clears the
+    sub-part. ``structure_inherited`` records whether the heading was printed on
+    this section's own page or carried down to it.
+
+    Schedules sit outside the chapter sequence and are left alone.
+    """
+    chapter_number = chapter_title = ""
+    part_number = part_title = ""
+    sub_part_letter = sub_part_title = ""
+
+    for r in records:
+        if r["kind"] != "section":
+            r.setdefault("sub_part_letter", "")
+            r.setdefault("sub_part_title", "")
+            r.setdefault("structure_inherited", False)
+            continue
+
+        printed = False
+        if r.get("chapter_number", "").strip():
+            chapter_number = r["chapter_number"].strip()
+            chapter_title = r.get("chapter_title", "").strip()
+            part_number = part_title = ""
+            sub_part_letter = sub_part_title = ""
+            printed = True
+        if r.get("part_title", "").strip():
+            part_number = r.get("part_number", "").strip()
+            part_title = r["part_title"].strip()
+            sub_part_letter = sub_part_title = ""
+            printed = True
+        if r.get("sub_part_title", "").strip():
+            sub_part_letter = r.get("sub_part_letter", "").strip()
+            sub_part_title = r["sub_part_title"].strip()
+            printed = True
+
+        r["chapter_number"], r["chapter_title"] = chapter_number, chapter_title
+        r["part_number"], r["part_title"] = part_number, part_title
+        r["sub_part_letter"], r["sub_part_title"] = sub_part_letter, sub_part_title
+        r["structure_inherited"] = not printed
 
 
 def main(argv: list[str]) -> int:
@@ -363,6 +442,7 @@ def main(argv: list[str]) -> int:
         except ValueError as exc:
             errors.append(f"pages {g['pages']}: {exc}")
     fill_schedule_numbers(records)
+    forward_fill_structure(records)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as fh:

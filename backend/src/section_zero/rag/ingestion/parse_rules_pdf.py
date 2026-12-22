@@ -52,6 +52,16 @@ FOOTER_LINES = (
 )
 INVISIBLE = re.compile(r"[\u00ad\u200b\u200c\u200d\ufeff]")
 
+# A second banner the Rules PDF carries that the Act PDF does not. Unlike the
+# "Downloaded/Printed on <date> from ..." footer above, this one has no date,
+# drags an HTML fragment behind it, and the extractor usually merges it into the
+# middle of a body line -- so the ^-anchored FOOTER_LINES patterns never see it.
+# Left in, it lands inside the text of almost every rule, at each page break.
+BANNER_INLINE = (
+    re.compile(r"Downloaded/Printed from www\.incometaxindia\.gov\.in\s*"),
+    re.compile(r"<div style[^>]*>\s*"),
+)
+
 # --- structure inside a rule --------------------------------------------------
 CHAPTER = re.compile(r"^CHAPTER\s+[IVXLC]+(-[A-Z])?$")
 # "12. (1) ...", "4 . For ...", "5.For ...", "12A. ...", "[12A. ..."
@@ -60,6 +70,9 @@ RULE_START = re.compile(r"^\[?(\d+[A-Z]*)\s*\.(?!\s*[—–-])(?=\s|$|[A-Z(\[\"'
 PART_HEADER = re.compile(r"^\[?(\d+[A-Z]?)\s*\.\s*[—–-]+\s*(.+)$")
 # End matter
 APPENDIX = re.compile(r"^APPENDIX\s*[-–—]?\s*([IVXLC]+)\b", re.IGNORECASE)
+# "(See rule 25)" / "[See rule 25]" -- printed between an appendix's number and
+# its title, exactly as the Act prints "[See section 11]" under a schedule.
+SEE_RULE = re.compile(r"^[\[(]\s*See\s+(.+?)\s*[\])]$", re.IGNORECASE)
 FORM = re.compile(r"^FORM\s+NO\.?\s*([0-9]+[A-Z]*(?:-[A-Z0-9]+)?)\b", re.IGNORECASE)
 # Title-block lines that are never part of a heading
 TITLE_BLOCK = ("INCOME-TAX RULES", "[G.S.R.", "In exercise of powers", "namely")
@@ -84,6 +97,8 @@ def page_lines(page) -> tuple[list[str], int | None, int | None]:
     k = n = None
     body = []
     for ln in lines:
+        for p in BANNER_INLINE:
+            ln = p.sub("", ln).strip()
         if not ln:
             continue
         m = FOOTER_PAGE.match(ln)
@@ -175,12 +190,32 @@ def base_record(group: dict, kind: str, number: str, heading: str, text: str, fo
 # ---------------------------------------------------------------------------
 
 def parse_end_matter(group: dict, start: int, kind: str, number: str) -> dict:
-    """Appendices and forms: keep the text line by line (mostly tables/forms)."""
+    """Appendices and forms: keep the text line by line (mostly tables/forms).
+
+    An appendix is printed like a schedule::
+
+        APPENDIX I
+        (See rule 25)
+        TABLE OF RATES AT WHICH DEPRECIATION IS ADMISSIBLE
+
+    so the see-reference is pulled out into see_section rather than being taken
+    for the title, which is the line after it.
+    """
     lines = group["lines"][start + 1:]
-    title = lines[0] if lines else ""
-    body, footnotes, _ = split_footnotes(lines[1:] if title else lines)
+    see = ""
+    i = 0
+    if i < len(lines):
+        m = SEE_RULE.match(lines[i])
+        if m:
+            see = m.group(1).strip()
+            i += 1
+    title = lines[i] if i < len(lines) else ""
+    body, footnotes, _ = split_footnotes(lines[i + 1:] if title else lines[i:])
     rec = base_record(group, kind, number, title, "\n".join(body), footnotes)
-    rec.update({"chapter_number": "", "chapter_title": "", "part_number": "", "part_title": ""})
+    rec.update({
+        "chapter_number": "", "chapter_title": "", "part_number": "", "part_title": "",
+        "see_section": see,
+    })
     return rec
 
 

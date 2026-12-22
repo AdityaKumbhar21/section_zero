@@ -16,7 +16,7 @@ import json
 import re
 from pathlib import Path
 
-FIXES = Path("manual_fixes.json")
+FIXES = Path("data/manual_fixes.json")
 PARSED = Path("data/parsed")
 
 
