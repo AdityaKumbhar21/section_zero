@@ -22,6 +22,8 @@ actually too big (in this corpus: Act s.2, the 111-term master definitions list)
 
 from __future__ import annotations
 
+import hashlib
+
 from .headers import chunk_id, context_header, parent_id
 from .models import (
     FALLBACK,
@@ -56,7 +58,6 @@ _CARRIED = (
     "sub_part_title",
     "see_section",
     "source_url",
-    "content_hash",
     "pdf_pages",
     "footnotes",
     "has_table",
@@ -218,9 +219,14 @@ def _to_chunks(record: dict, pieces: list[Piece], count: TokenCounter) -> list[C
             defined_term=piece.defined_term,
             row=piece.subsection_path if piece.chunk_type == TABLE_ROW else "",
             formula_fixed=bool(record.get("formula_fixed")),
+            parent_content_hash=record.get("content_hash", ""),
             **{k: record.get(k, "" if k not in ("pdf_pages", "footnotes") else []) for k in _CARRIED},
         )
+        # Hash what actually gets embedded, header included: a heading fix
+        # changes the breadcrumb without touching the body, and that chunk's
+        # vector is then stale even though its text is identical.
         chunk.n_tokens = count(chunk.embed_text)
+        chunk.content_hash = hashlib.sha256(chunk.embed_text.encode("utf-8")).hexdigest()
         chunks.append(chunk)
     return chunks
 

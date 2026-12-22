@@ -55,7 +55,8 @@ class Chunk:
     source_url: str = ""
     pdf_pages: list[int] = field(default_factory=list)
     footnotes: list[str] = field(default_factory=list)   # not embedded
-    content_hash: str = ""
+    content_hash: str = ""         # sha256 of this chunk's embed_text
+    parent_content_hash: str = ""  # sha256 of the whole record's text
     formula_fixed: bool = False
     has_table: bool = False
     has_image: bool = False
