@@ -93,7 +93,10 @@ class GeminiEmbedder:
             tokens_per_minute=settings.tokens_per_minute,
             requests_per_minute=settings.requests_per_minute,
         )
-        self._client = client if client is not None else self._build_client(settings)
+        # Built on first use, not here: --dry-run needs the model's name and
+        # size to print the plan, but sends nothing and so needs no key.
+        self._given_client = client
+        self._lazy_client: Any | None = None
 
         # Only the native size comes back already scaled to length 1.
         self._needs_normalizing = (
@@ -101,11 +104,15 @@ class GeminiEmbedder:
             and settings.embedding_model.startswith("gemini-embedding-001")
         )
 
-    @staticmethod
-    def _build_client(settings: Settings) -> Any:
-        from google import genai  # imported lazily so tests need no SDK
+    @property
+    def _client(self) -> Any:
+        if self._given_client is not None:
+            return self._given_client
+        if self._lazy_client is None:
+            from google import genai  # imported here so tests need no SDK
 
-        return genai.Client(api_key=settings.require_key())
+            self._lazy_client = genai.Client(api_key=self._settings.require_key())
+        return self._lazy_client
 
     def _config(self, task_type: str) -> Any:
         from google.genai import types

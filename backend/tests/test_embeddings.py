@@ -245,3 +245,11 @@ def test_the_fake_embedder_returns_one_unit_vector_per_text():
     for vector in out:
         assert len(vector) == 64
         assert sum(v * v for v in vector) == pytest.approx(1.0)
+
+
+def test_building_the_embedder_needs_no_key_so_dry_run_works():
+    """--dry-run prints the plan and sends nothing; it must not demand a key."""
+    emb = GeminiEmbedder(Settings(gemini_api_key="", embedding_dimensions=3072))
+    assert emb.dimensions == 3072 and emb.name == "gemini-embedding-001"
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        emb.embed_query("but using it does")
