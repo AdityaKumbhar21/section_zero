@@ -31,7 +31,11 @@ build/
 # Secrets
 .env
 
+# Local agent instructions: never tracked
+CLAUDE.md
+
 # Generated / downloaded data (rebuilt by scripts)
 backend/data/raw/
 backend/data/parsed/
+backend/data/chunks/
 .venv/
