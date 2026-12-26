@@ -1,13 +1,11 @@
 """Score a chunks file against the question set.
 
     uv run python evals/run_eval.py data/chunks/chunks.jsonl
-    uv run python evals/run_eval.py data/chunks/arm*.jsonl --compare
+    uv run python evals/run_eval.py data/chunks/chunks.jsonl --search keyword vector hybrid
+    uv run python evals/run_eval.py data/chunks/arm*.jsonl --category definition table_row
 
-Search here is keyword matching (BM25), not embeddings. That is deliberate for
-now: it needs no API key, costs nothing, runs in a second and gives the same
-answer every time, so it measures the chunking itself rather than the embedding
-model. When embeddings exist, the same questions and the same scoring work
-unchanged -- only the search function is swapped.
+The questions and the scoring are identical whichever search is used; only the
+retriever changes (see search.py). That is what makes the numbers comparable.
 
 Two things are measured:
 
@@ -27,67 +25,31 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
-TOKEN = re.compile(r"[a-z0-9]+")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from search import (  # noqa: E402
+    check_index_matches,
+    hybrid_retriever,
+    keyword_retriever,
+    vector_retriever,
+)
+from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
+
 KS = (1, 3, 5, 10)
-
-
-def tokenize(text: str) -> list[str]:
-    return TOKEN.findall(text.lower())
-
-
-class BM25:
-    """Keyword search. Standard BM25, written out so there is no dependency."""
-
-    def __init__(self, docs: list[list[str]], k1: float = 1.5, b: float = 0.75):
-        self.k1, self.b = k1, b
-        self.docs = docs
-        self.lengths = [len(d) for d in docs]
-        self.avg_len = sum(self.lengths) / max(1, len(docs))
-        self.freqs = [Counter(d) for d in docs]
-        df: Counter[str] = Counter()
-        for doc in docs:
-            df.update(set(doc))
-        n = len(docs)
-        self.idf = {
-            term: math.log(1 + (n - count + 0.5) / (count + 0.5)) for term, count in df.items()
-        }
-        self.postings: dict[str, list[int]] = {}
-        for i, doc in enumerate(docs):
-            for term in set(doc):
-                self.postings.setdefault(term, []).append(i)
-
-    def top(self, query: list[str], k: int) -> list[int]:
-        scores: dict[int, float] = {}
-        for term in query:
-            idf = self.idf.get(term)
-            if idf is None:
-                continue
-            for i in self.postings[term]:
-                freq = self.freqs[i][term]
-                norm = freq + self.k1 * (
-                    1 - self.b + self.b * self.lengths[i] / self.avg_len
-                )
-                scores[i] = scores.get(i, 0.0) + idf * freq * (self.k1 + 1) / norm
-        return sorted(scores, key=lambda i: -scores[i])[:k]
 
 
 def squash(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
-def score_file(
-    path: Path, questions: list[dict], split: str | None, categories: list[str] | None = None
-) -> dict:
-    chunks = [json.loads(line) for line in path.open(encoding="utf-8") if line.strip()]
-    index = BM25([tokenize(c["embed_text"]) for c in chunks])
-    bodies = [squash(c["text"]) for c in chunks]
-    parents = [c["parent_id"] for c in chunks]
-
+def score(documents, retriever, questions, split=None, categories=None) -> dict:
+    """Run every question through one retriever and count the hits."""
     asked = [
         q for q in questions
         if not q["expect_refusal"]
@@ -99,15 +61,20 @@ def score_file(
     misses: list[dict] = []
 
     for question in asked:
-        ranked = index.top(tokenize(question["question"]), max(KS))
+        found = retriever.invoke(question["question"])[: max(KS)]
         want_record = question["expect_record"]
         want_text = squash(question["answer_contains"])
 
         rank_record = next(
-            (i + 1 for i, c in enumerate(ranked) if parents[c] == want_record), None
+            (i + 1 for i, d in enumerate(found) if d.metadata.get("parent_id") == want_record),
+            None,
         )
         rank_answer = next(
-            (i + 1 for i, c in enumerate(ranked) if want_text and want_text in bodies[c]),
+            (
+                i + 1
+                for i, d in enumerate(found)
+                if want_text and want_text in squash(str(d.metadata.get("text") or ""))
+            ),
             None,
         )
         for k in KS:
@@ -121,60 +88,117 @@ def score_file(
 
     total = max(1, len(asked))
     return {
-        "file": path.name,
-        "chunks": len(chunks),
+        "chunks": len(documents),
         "questions": len(asked),
         "rates": {name: n / total for name, n in hits.items()},
         "mrr": reciprocal / total,
         "misses": misses,
-        "by_category": {
-            cat: sum(
-                1 for q in misses if q["category"] == cat
-            )
-            for cat in sorted({q["category"] for q in asked})
-        },
         "asked_by_category": Counter(q["category"] for q in asked),
     }
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
+def cached(embeddings):
+    """Wrap the model so each distinct question is embedded once and kept on
+    disk. Scoring three files with two searches would otherwise pay for the
+    same 88 questions six times, against a 1,000-a-day free limit."""
+    from langchain_classic.embeddings import CacheBackedEmbeddings
+    from langchain_classic.storage import LocalFileStore
+
+    return CacheBackedEmbeddings.from_bytes_store(
+        embeddings,
+        LocalFileStore("data/query_cache"),
+        namespace="gemini-embedding-001-3072",
+        query_embedding_cache=True,
+    )
+
+
+def build_retrievers(modes, documents, args):
+    """One (name, retriever) pair per search mode asked for."""
+    out = []
+    store = None
+    if {"vector", "hybrid"} & set(modes):
+        from dataclasses import replace
+
+        from section_zero.core.config import Settings
+        from section_zero.rag.embeddings.gemini import build_embeddings
+        from section_zero.rag.retrieval import qdrant
+
+        settings = Settings.from_env()
+        if args.collection:
+            settings = replace(settings, collection=args.collection)
+        if args.qdrant_url:
+            settings = replace(settings, qdrant_url=args.qdrant_url)
+        client = qdrant.build_client(settings)
+        store = qdrant.build_store(client, settings, cached(build_embeddings(settings)))
+        check_index_matches(store, documents, settings.collection)
+
+    for mode in modes:
+        if mode == "keyword":
+            out.append(("keyword", keyword_retriever(documents, k=max(KS))))
+        elif mode == "vector":
+            out.append(("vector", vector_retriever(store, k=max(KS))))
+        elif mode == "hybrid":
+            out.append(("hybrid", hybrid_retriever(documents, store, k=max(KS))))
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("chunks", nargs="+", type=Path)
     ap.add_argument("--golden", type=Path, default=Path("evals/golden.jsonl"))
-    ap.add_argument("--split", choices=("train", "holdout"), default=None,
-                    help="score only one split; default scores all questions")
-    ap.add_argument("--category", nargs="*", default=None,
-                    help="score only these categories, e.g. definition table_row")
-    ap.add_argument("--show-misses", type=int, default=0,
-                    help="print this many questions whose answer text never came back")
+    ap.add_argument("--search", nargs="+", default=["keyword"],
+                    choices=("keyword", "vector", "hybrid"))
+    ap.add_argument("--collection", default=None)
+    ap.add_argument("--qdrant-url", default=None)
+    ap.add_argument("--split", choices=("train", "holdout"), default=None)
+    ap.add_argument("--category", nargs="*", default=None)
+    ap.add_argument("--show-misses", type=int, default=0)
     args = ap.parse_args(argv)
 
-    questions = [json.loads(line) for line in args.golden.open(encoding="utf-8") if line.strip()]
+    questions = [
+        json.loads(line) for line in args.golden.open(encoding="utf-8") if line.strip()
+    ]
     refusals = sum(1 for q in questions if q["expect_refusal"])
 
-    results = [score_file(path, questions, args.split, args.category) for path in args.chunks]
+    rows = []
+    for path in args.chunks:
+        documents = load_documents(path)
+        for name, retriever in build_retrievers(args.search, documents, args):
+            result = score(documents, retriever, questions, args.split, args.category)
+            result["file"] = path.name
+            result["search"] = name
+            rows.append(result)
 
-    header = f"{'file':28s} {'chunks':>7s} " + " ".join(f"{'ans@' + str(k):>7s}" for k in KS) + \
-             " " + " ".join(f"{'rec@' + str(k):>7s}" for k in KS) + f" {'MRR':>6s}"
+    label = "file / search"
+    width = max(len(label), max(len(f"{r['file']} / {r['search']}") for r in rows))
+    header = (
+        f"{label:{width}s} {'chunks':>7s} "
+        + " ".join(f"{'ans@' + str(k):>7s}" for k in KS)
+        + " "
+        + " ".join(f"{'rec@' + str(k):>7s}" for k in KS)
+        + f" {'MRR':>6s}"
+    )
     print(header)
     print("-" * len(header))
-    for r in results:
-        row = f"{r['file']:28s} {r['chunks']:7d} "
-        row += " ".join(f"{r['rates'][f'answer@{k}']:6.1%} " for k in KS)
-        row += " ".join(f"{r['rates'][f'record@{k}']:6.1%} " for k in KS)
-        row += f"{r['mrr']:6.3f}"
-        print(row)
+    for r in rows:
+        line = f"{r['file'] + ' / ' + r['search']:{width}s} {r['chunks']:7d} "
+        line += " ".join(f"{r['rates'][f'answer@{k}']:6.1%} " for k in KS)
+        line += " ".join(f"{r['rates'][f'record@{k}']:6.1%} " for k in KS)
+        line += f"{r['mrr']:6.3f}"
+        print(line)
 
-    first = results[0]
-    print(f"\nquestions scored: {first['questions']}"
-          f"  ({dict(first['asked_by_category'])})")
+    first = rows[0]
+    print(f"\nquestions scored: {first['questions']}  ({dict(first['asked_by_category'])})")
     print(f"refusal questions carried for the generation stage, not scored here: {refusals}")
 
     if args.show_misses:
-        print(f"\nanswer text never retrieved ({len(first['misses'])} of "
-              f"{first['questions']}) in {first['file']}:")
-        for question in first["misses"][: args.show_misses]:
-            print(f"  [{question['category']}] {question['question'][:88]}")
+        for r in rows:
+            print(f"\nanswer text never retrieved ({len(r['misses'])} of "
+                  f"{r['questions']}) in {r['file']} / {r['search']}:")
+            for question in r["misses"][: args.show_misses]:
+                print(f"  [{question['category']}] {question['question'][:88]}")
     return 0
 
 

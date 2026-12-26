@@ -1,171 +1,124 @@
-"""Gemini embeddings.
+"""The Gemini embedding model as a LangChain component.
 
-Model choice: gemini-embedding-001, not gemini-embedding-2.
-
-Reason, and it is a correctness reason rather than a quality one. Given a list
-of texts, gemini-embedding-001 returns one vector per text. gemini-embedding-2
-returns a *single combined* vector for the whole list unless each text is
-wrapped in its own Content object -- so the obvious call silently produces one
-averaged vector instead of N, and an index built that way is wrong in a way no
-error message reports. gemini-embedding-001 also takes the task as a checked
-field (task_type) rather than a text prefix that fails quietly when mistyped.
-
-The model name is a setting, and every chunk carries a content_hash, so moving
-to gemini-embedding-2 later is a config change plus a re-index -- worth doing
-as a measured comparison, not as an assumption. The count check below stays
-either way.
-
-Docs: https://aistudio.google.com/docs/embeddings
+Why gemini-embedding-001, and why pacing is by tokens: see docs/PLAN.md.
 """
 
 from __future__ import annotations
 
 import random
+import re
 import time
-from typing import Any, Callable, Sequence
 
-from section_zero.core.config import NATIVE_DIMENSIONS, Settings
-from section_zero.rag.embeddings.base import l2_normalize
-from section_zero.rag.embeddings.throttle import RateLimiter
+from langchain_core.embeddings import Embeddings
+from langchain_core.rate_limiters import InMemoryRateLimiter
 
-# What the text is for. Gemini returns different numbers for the same words
-# depending on this, and using the wrong one quietly costs accuracy:
-# a question and the passage answering it must be embedded as a pair.
-TASK_DOCUMENT = "RETRIEVAL_DOCUMENT"
-TASK_QUERY = "RETRIEVAL_QUERY"
+from section_zero.core.config import Settings
 
-RETRY_CODES = {429, 500, 502, 503, 504}
+# The free tier's cap is 30,000 tokens a minute; settings stay under it.
+RETRY_DELAY = re.compile(r"retry in ([\d.]+)s")
 MAX_ATTEMPTS = 6
-BASE_DELAY = 2.0
-MAX_DELAY = 90.0
+
+# Tokens one permission slip buys. Small, because a slip is indivisible: at
+# 9,000 a 20-token question would wait as long as a full batch.
+SLIP_TOKENS = 1_000
 
 
-def _status_code(error: BaseException) -> int | None:
-    """Pull an HTTP status out of whatever the SDK raised."""
-    for attr in ("code", "status_code"):
-        value = getattr(error, attr, None)
-        if isinstance(value, int):
-            return value
-    text = str(error)
-    for code in RETRY_CODES:
-        if str(code) in text:
-            return code
-    return None
-
-
-def is_retryable(error: BaseException) -> bool:
-    """Rate limits and server faults are worth retrying; bad keys are not."""
-    code = _status_code(error)
-    if code is not None:
-        return code in RETRY_CODES
-    return any(
-        word in str(error).lower()
-        for word in ("rate limit", "resource exhausted", "unavailable", "timeout")
+def pace(settings: Settings) -> InMemoryRateLimiter:
+    """Build the rate limiter, where one permission slip buys SLIP_TOKENS of
+    embedding and a caller takes as many as its batch costs. Refills at
+    tokens_per_minute / SLIP_TOKENS per minute: 24 a minute at the defaults."""
+    # max_bucket_size=1 stops it banking allowance and firing a burst, which
+    # is what trips a per-minute cap.
+    per_minute = max(1.0, settings.tokens_per_minute / SLIP_TOKENS)
+    return InMemoryRateLimiter(
+        requests_per_second=per_minute / 60.0,
+        check_every_n_seconds=0.5,
+        max_bucket_size=1,
     )
 
 
-def backoff_delay(attempt: int, *, jitter: Callable[[], float] = random.random) -> float:
-    """Wait longer after each failure, with a little randomness.
+def wait_for(error: BaseException, attempt: int) -> float:
+    """Seconds to wait before retrying a refused request. Google usually states
+    the exact delay in the error ("retry in 50.78s"); without it, back off from
+    2s doubling to 90s, with jitter so parallel retries do not collide."""
+    match = RETRY_DELAY.search(str(error))
+    if match:
+        return float(match.group(1)) + 1.0
+    return min(90.0, 2.0 * 2**attempt) * (0.5 + 0.5 * random.random())
 
-    The randomness matters when several batches fail at once: without it they
-    all retry at the same instant and trip the limit again.
-    """
-    delay = min(MAX_DELAY, BASE_DELAY * (2**attempt))
-    return delay * (0.5 + 0.5 * jitter())
+
+def is_rate_limit(error: BaseException) -> bool:
+    """True if this error is a quota refusal, which waiting fixes. False for a
+    bad key or a malformed request, where retrying only wastes attempts."""
+    text = str(error).lower()
+    return "429" in text or "resource_exhausted" in text or "quota" in text
 
 
-class GeminiEmbedder:
-    """Calls the Gemini embedding API, paced and retried."""
+class PacedEmbeddings(Embeddings):
+    """Wraps an embedding model so each call waits for its token cost first and
+    quota refusals are retried. Returns exactly what the wrapped model returns,
+    so its per-method task-type defaults still apply."""
 
-    def __init__(
-        self,
-        settings: Settings,
-        *,
-        client: Any | None = None,
-        limiter: RateLimiter | None = None,
-        sleep: Callable[[float], None] = time.sleep,
-    ) -> None:
-        self.name = settings.embedding_model
-        self.dimensions = settings.embedding_dimensions
-        self._settings = settings
-        self._sleep = sleep
-        self._limiter = limiter or RateLimiter(
-            tokens_per_minute=settings.tokens_per_minute,
-            requests_per_minute=settings.requests_per_minute,
-        )
-        # Built on first use, not here: --dry-run needs the model's name and
-        # size to print the plan, but sends nothing and so needs no key.
-        self._given_client = client
-        self._lazy_client: Any | None = None
+    def __init__(self, inner: Embeddings, settings: Settings) -> None:
+        self.inner = inner
+        self.settings = settings
+        self.limiter = pace(settings)
+        self._count = None
 
-        # Only the native size comes back already scaled to length 1.
-        self._needs_normalizing = (
-            self.dimensions != NATIVE_DIMENSIONS
-            and settings.embedding_model.startswith("gemini-embedding-001")
-        )
+    def _tokens(self, texts: list[str]) -> int:
+        """Total tokens across these texts, using the same tiktoken counter the
+        chunker measured with. Loaded on first use to keep imports cheap."""
+        if self._count is None:
+            from section_zero.rag.chunking.tokenizers import get_counter
 
-    @property
-    def _client(self) -> Any:
-        if self._given_client is not None:
-            return self._given_client
-        if self._lazy_client is None:
-            from google import genai  # imported here so tests need no SDK
+            self._count = get_counter("tiktoken")
+        return sum(self._count(t) for t in texts)
 
-            self._lazy_client = genai.Client(api_key=self._settings.require_key())
-        return self._lazy_client
+    def _hold(self, tokens: int) -> None:
+        """Block until this batch may be sent, taking one slip per SLIP_TOKENS
+        so a heavy batch waits longer than a light one."""
+        # One slip per request would mis-price the work: a chunk is 28 tokens
+        # or 700, so cost per request varies more than twentyfold.
+        units = max(1, -(-tokens // SLIP_TOKENS))
+        for _ in range(units):
+            self.limiter.acquire()
 
-    def _config(self, task_type: str) -> Any:
-        from google.genai import types
-
-        return types.EmbedContentConfig(
-            task_type=task_type,
-            output_dimensionality=self.dimensions,
-        )
-
-    def _call(self, texts: Sequence[str], task_type: str, tokens: int) -> list[list[float]]:
-        last: BaseException | None = None
+    def _call(self, fn, texts: list[str], tokens: int):
+        """Wait for `tokens` of allowance, run `fn`, and retry it on a quota
+        refusal up to MAX_ATTEMPTS. Any other error is raised at once."""
         for attempt in range(MAX_ATTEMPTS):
-            self._limiter.acquire(tokens)
+            self._hold(tokens)
             try:
-                result = self._client.models.embed_content(
-                    model=self.name,
-                    contents=list(texts),
-                    config=self._config(task_type),
-                )
-            except BaseException as error:  # noqa: BLE001 - re-raised below
-                if not is_retryable(error) or attempt == MAX_ATTEMPTS - 1:
+                return fn()
+            except Exception as error:
+                if not is_rate_limit(error) or attempt == MAX_ATTEMPTS - 1:
                     raise
-                last = error
-                self._sleep(backoff_delay(attempt))
-                continue
+                time.sleep(wait_for(error, attempt))
+        raise RuntimeError("unreachable")
 
-            vectors = [list(item.values) for item in result.embeddings]
-            # The guard that matters. If the API ever returns a different
-            # number of vectors than texts sent, the mapping from chunk to
-            # vector is wrong and the whole index is quietly corrupt.
-            if len(vectors) != len(texts):
-                raise RuntimeError(
-                    f"{self.name} returned {len(vectors)} vectors for "
-                    f"{len(texts)} texts; refusing to guess the pairing"
-                )
-            for vector in vectors:
-                if len(vector) != self.dimensions:
-                    raise RuntimeError(
-                        f"{self.name} returned a {len(vector)}-number vector, "
-                        f"expected {self.dimensions}"
-                    )
-            if self._needs_normalizing:
-                vectors = [l2_normalize(v) for v in vectors]
-            return vectors
-        raise RuntimeError(f"embedding failed after {MAX_ATTEMPTS} attempts") from last
-
-    def embed_documents(
-        self, texts: Sequence[str], *, tokens: int | None = None
-    ) -> list[list[float]]:
-        if not texts:
-            return []
-        cost = tokens if tokens is not None else sum(len(t) // 4 for t in texts)
-        return self._call(texts, TASK_DOCUMENT, cost)
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        """One vector per text, in the order given."""
+        return self._call(
+            lambda: self.inner.embed_documents(texts), texts, self._tokens(texts)
+        )
 
     def embed_query(self, text: str) -> list[float]:
-        return self._call([text], TASK_QUERY, max(1, len(text) // 4))[0]
+        """One vector for a search question. Separate from embed_documents
+        because Gemini places a question near the passages that answer it."""
+        return self._call(lambda: self.inner.embed_query(text), [text], self._tokens([text]))
+
+
+def build_embeddings(settings: Settings, *, paced: bool = True) -> Embeddings:
+    """The embedding model named in settings, wrapped in pacing and retries.
+    Reads the API key and raises with instructions if it is unset. Pass
+    paced=False for the bare model, which will be refused under load."""
+    from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+    model = GoogleGenerativeAIEmbeddings(
+        model=settings.embedding_model,
+        output_dimensionality=settings.embedding_dimensions,
+        google_api_key=settings.require_key(),
+        # Left unset on purpose: embed_documents and embed_query each default
+        # to the right task type, and setting it here would force one on both.
+    )
+    return PacedEmbeddings(model, settings) if paced else model

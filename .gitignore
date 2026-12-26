@@ -39,3 +39,10 @@ backend/data/raw/
 backend/data/parsed/
 backend/data/chunks/
 .venv/
+
+# LangChain indexing notes (hashes, not vectors)
+backend/data/index_records.db
+
+# Local notes and explanations: not tracked
+docs/
+backend/data/query_cache/

@@ -31,10 +31,17 @@ NATIVE_DIMENSIONS = 3072
 # Conservative free-tier guesses. Google no longer publishes embedding limits
 # on the rate-limits page, so these are deliberately low and overridable; the
 # client also backs off on a 429 regardless of what these say.
-DEFAULT_TPM = 28_000      # tokens per minute
+DEFAULT_TPM = 24_000      # tokens per minute; the free cap is 30,000
 DEFAULT_RPM = 90          # requests per minute
-DEFAULT_BATCH_TEXTS = 100  # texts in one request
-DEFAULT_BATCH_TOKENS = 18_000  # tokens in one request
+
+# Smaller requests finish the build sooner, which is not obvious. The cap is
+# on tokens a minute, so total time is fixed at 643,859 / 28,000 = 23 minutes
+# -- but only if the requests divide evenly into the minute. The first build
+# used 18,000-token requests: two would breach 28,000, so it sent one a minute
+# and reached just 18,000 tokens/min, taking 37 minutes. At 9,000 tokens it
+# fits three a minute (27,000) and lands near the floor instead.
+DEFAULT_BATCH_TOKENS = 9_000
+DEFAULT_BATCH_TEXTS = 25   # ~9,000 tokens at the corpus average of 346
 
 
 @dataclass(frozen=True)
