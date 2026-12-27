@@ -20,7 +20,7 @@ class FakePage:
     def get_text(self, kind="text"):
         assert kind == "dict"
         return {"blocks": [{"lines": [
-            {"spans": [{"text": t, "size": s}]} for t, s in self.lines
+            {"spans": [{"text": t, "size": s}], "bbox": (0, 0, 0, 0)} for t, s in self.lines
         ]}]}
 
 

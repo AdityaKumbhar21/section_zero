@@ -28,12 +28,26 @@ EXPECTED = {
     "rules_2026.jsonl": {"rule": 334, "appendix": 2},
 }
 
+# Depreciation rates read from each appendix, checked by eye on 2026-12-27.
+EXPECTED_RATES = {"rules_2026.jsonl": {"Appendix I": 138, "Appendix II": 38}}
+
 # The official PDF each file was parsed from.
 SOURCES = {
     "act_2025.jsonl": "Income-tax-Act-2025*.pdf",
     "rules_2026.jsonl": "Income-tax-Rules-2026*.pdf",
 }
 RAW = Path("data/raw")
+
+
+def rate_problems(name: str, records: list[dict]) -> list[str]:
+    """Report an appendix whose rate table was refused or changed size. Refusing
+    is safe but silent, and would put the rates back out of reach of search."""
+    counts = {r["number"]: len(r.get("rate_rows") or []) for r in records}
+    return [
+        f"{number}: expected {want} rate rows, found {counts.get(number, 0)}"
+        for number, want in EXPECTED_RATES.get(name, {}).items()
+        if counts.get(number, 0) != want
+    ]
 
 
 def source_problems(name: str, records: list[dict]) -> list[str]:
@@ -63,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         records = [json.loads(line) for line in path.open(encoding="utf-8") if line.strip()]
         problems = check_records(records, expected=EXPECTED.get(path.name))
+        problems += rate_problems(path.name, records)
         problems += source_problems(path.name, records)
         print(f"=== {path} ===")
         print(f"  {summarise(records)}")

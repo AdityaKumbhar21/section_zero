@@ -1,5 +1,6 @@
 """Routing: which strategy a record gets, in order.
 
+0. An appendix with rate rows -> one chunk per table heading.
 1. A table whose rows can be recovered *and verified* -> one chunk per row, with
    the column headings repeated in each row chunk and the notes as their own
    chunk. Row recovery lives in ingestion/parse_tables.py -- it is a fact
@@ -23,6 +24,7 @@ actually too big (in this corpus: Act s.2, the 111-term master definitions list)
 from __future__ import annotations
 
 import hashlib
+from itertools import groupby
 
 from .headers import chunk_id, context_header, parent_id
 from .models import (
@@ -106,6 +108,32 @@ def _table_pieces(record: dict, budget: int, count: TokenCounter) -> list[Piece]
 
     if table.tail.strip():
         pieces.append(Piece(table.tail.strip(), WHOLE, trail="after table"))
+    return pieces
+
+
+def _rate_pieces(record: dict, budget: int, count: TokenCounter) -> list[Piece]:
+    """One chunk per heading of a depreciation table, holding every item under it
+    with its rate. Not one per row: some 180 near-identical one-line chunks
+    would crowd each other out of the search results."""
+    pieces: list[Piece] = []
+    for (part, columns, under), group in groupby(
+        record["rate_rows"], key=lambda r: (r["part"], r["columns"], tuple(r["under"]))
+    ):
+        rows = list(group)
+        top = "\n".join(p for p in (part, *under, f"Columns: {columns}") if p)
+        first, last = rows[0]["path"], rows[-1]["path"]
+        path = first if first == last else f"{first}–{last}"
+        path = path or part.title()[:6]      # an unnumbered item: "Part B"
+        batch: list[str] = []
+        for line in [f"{r['text']} — {r['rate']}" for r in rows]:
+            if batch and count("\n".join([top, *batch, line])) > budget:
+                pieces.append(Piece("\n".join([top, *batch]), TABLE_ROW, path, path))
+                batch = []
+            batch.append(line)
+        pieces.append(Piece("\n".join([top, *batch]), TABLE_ROW, path, path))
+    if record.get("rate_notes"):
+        for part in _fit_notes(record["rate_notes"], budget, count):
+            pieces.append(Piece(part, TABLE_NOTE, trail="Notes"))
     return pieces
 
 
@@ -198,7 +226,9 @@ def _build(
         raise ValueError(f"unknown strategy: {strategy!r} (structural | baseline)")
 
     pieces: list[Piece] | None = None
-    if "TABLE" in record["text"]:
+    if record.get("rate_rows"):
+        pieces = _rate_pieces(record, budget, count)
+    elif "TABLE" in record["text"]:
         pieces = _table_pieces(record, budget, count)
 
     if pieces is None:

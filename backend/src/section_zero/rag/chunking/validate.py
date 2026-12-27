@@ -12,7 +12,7 @@ import re
 import statistics
 from collections import Counter
 
-from .models import TABLE_NOTE, TABLE_ROW, Chunk
+from .models import FALLBACK, TABLE_NOTE, TABLE_ROW, Chunk
 
 UNIT_PREFIX = re.compile(r"^\[?\d+[A-Z]*\s*\.\s*")
 
@@ -110,6 +110,18 @@ def _dropped_lines(
         if not chunks:
             continue
         haystack = _squash(" ".join(c.text for c in chunks))
+
+        # Rate tables: parse_rate_tables.py proved the rows match the text, so
+        # check that each asset sits in one chunk with its rate and headings.
+        # The baseline build cuts by size and ignores rows, so it is exempt.
+        if record.get("rate_rows") and any(c.chunk_type != FALLBACK for c in chunks):
+            for row in record["rate_rows"]:
+                needed = [f"{row['text']} — {row['rate']}", *row["under"]]
+                if not any(all(n in c.text for n in needed) for c in chunks):
+                    missing.append(f"{_pid(record)}: {row['path']} is not with its rate and headings")
+            if _squash(record.get("rate_notes") or "") not in haystack:
+                missing.append(f"{_pid(record)}: notes below the rate table")
+            continue
 
         # A record split by table row has one source line per *table*, which
         # deliberately becomes many chunks, so no single chunk holds that line

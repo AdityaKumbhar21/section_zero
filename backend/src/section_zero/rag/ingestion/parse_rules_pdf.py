@@ -38,7 +38,8 @@ from pathlib import Path
 
 import pymupdf  # PyMuPDF
 
-from section_zero.rag.ingestion.pdf_text import is_marker, sized_lines
+from section_zero.rag.ingestion.parse_rate_tables import parse_rate_table
+from section_zero.rag.ingestion.pdf_text import is_marker, placed_lines, sized_lines
 
 DOC = "rules_2026"
 LABEL = "Income-tax Rules, 2026"
@@ -222,6 +223,22 @@ def parse_end_matter(group: dict, start: int, kind: str, number: str) -> dict:
     return rec
 
 
+def add_rate_rows(rec: dict, doc) -> None:
+    """Attach an appendix's table rows, each rate paired with its asset. Leaves
+    the record unchanged if the table cannot be read with proof."""
+    pages = []
+    for number in rec["pdf_pages"]:
+        page = doc[number - 1]
+        body = set(page_lines(page)[0]) - {rec["heading"]}
+        pages.append([
+            ln for ln in placed_lines(page)
+            if ln.text in body and not APPENDIX.match(ln.text) and not SEE_RULE.match(ln.text)
+        ])
+    table = parse_rate_table(pages, rec["text"])
+    if table:
+        rec["rate_rows"], rec["rate_notes"] = table["rows"], table["notes"]
+
+
 def parse_rule(group: dict) -> dict:
     lines = group["lines"]
 
@@ -342,6 +359,11 @@ def main(argv: list[str]) -> int:
         except ValueError as exc:
             first = g["lines"][:3]
             errors.append(f"pages {g['pages'][:5]}: {exc} | starts with: {first}")
+
+    for rec in records:
+        if rec["kind"] == "appendix":
+            add_rate_rows(rec, doc)
+            print(f"{rec['number']}: {len(rec.get('rate_rows', []))} rate rows")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as fh:

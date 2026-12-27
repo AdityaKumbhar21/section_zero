@@ -23,6 +23,19 @@ from pydantic import BaseModel, ConfigDict, Field
 KINDS = ("section", "rule", "schedule", "appendix", "form")
 
 
+class RateRow(BaseModel):
+    """One item of a depreciation table, with the headings it sits under."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    part: str                     # "PART A TANGIBLE ASSETS", or "" if undivided
+    columns: str                  # the column headings, which say what the rate is
+    under: list[str]              # ["III Machinery and Plant", "3", "(vi) Air ..."]
+    path: str                     # "III(3)(vi)(a)"
+    text: str
+    rate: str                     # as printed, e.g. "7.84"
+
+
 class Record(BaseModel):
     """One section, rule, schedule or appendix."""
 
@@ -51,6 +64,10 @@ class Record(BaseModel):
     page_count_ok: bool = True
     content_hash: str = ""
     footnotes: list[str] = Field(default_factory=list)
+
+    # appendices only: the table in `text` again, as rows
+    rate_rows: list[RateRow] = Field(default_factory=list)
+    rate_notes: str = ""
 
     # flags the parsers set
     has_table: bool = False
