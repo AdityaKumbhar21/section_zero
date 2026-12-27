@@ -1,0 +1,23 @@
+[
+  {"names": ["NPS", "National Pension System"], "means": "National Pension System", "law_says": "pension scheme notified by the Central Government", "record": "act_2025:124", "basis": "law", "note": "Schedule III, row 4 ties the National Pension System Trust to the section 124 scheme."},
+  {"names": ["HRA", "house rent allowance"], "means": "house rent allowance", "law_says": "Any special allowance from employer", "record": "act_2025:schedule-III", "basis": "usage", "note": "Row 11, which covers rent. Rule 279 sets the amount."},
+  {"names": ["LTA", "LTC", "leave travel allowance"], "means": "leave travel allowance or concession", "law_says": "travel concession or assistance", "record": "act_2025:schedule-III", "basis": "law", "note": "Rule 205 calls it leave travel concession or assistance."},
+  {"names": ["EPF", "PF", "provident fund"], "means": "employees' provident fund", "law_says": "recognised provident fund", "record": "act_2025:2", "basis": "law", "note": "Section 2 includes a fund set up under the Employees' Provident Funds Act, 1952."},
+  {"names": ["PPF", "public provident fund"], "means": "Public Provident Fund", "law_says": "any provident fund, set up and notified by the Central Government", "record": "act_2025:schedule-XV", "basis": "usage", "note": ""},
+  {"names": ["TDS"], "means": "tax deducted at source", "law_says": "deducted or collected at source", "record": "act_2025:4", "basis": "law", "note": ""},
+  {"names": ["TCS"], "means": "tax collected at source", "law_says": "deducted or collected at source", "record": "act_2025:4", "basis": "law", "note": ""},
+  {"names": ["new regime", "new tax regime"], "means": "the default tax rates in section 202(1), with most deductions and exemptions removed", "law_says": "New tax regime for individuals, Hindu undivided family and others", "record": "act_2025:202", "basis": "law", "note": "It applies unless the person opts out under section 202(4)."},
+  {"names": ["old regime", "old tax regime"], "means": "being taxed outside section 202(1), by opting out under section 202(4)", "law_says": "Nothing contained in sub-section (1) shall apply to a person, where an option is exercised", "record": "act_2025:202", "basis": "usage", "note": "The law has no name for it."},
+  {"names": ["crypto", "cryptocurrency", "bitcoin", "NFT"], "means": "cryptocurrency and similar tokens", "law_says": "virtual digital asset", "record": "act_2025:2", "basis": "law", "note": "Section 2(111): generated through cryptographic means."},
+  {"names": ["FD", "fixed deposit", "RD", "recurring deposit"], "means": "fixed or recurring deposit", "law_says": "time deposits", "record": "act_2025:402", "basis": "law", "note": "Section 402(41)."},
+  {"names": ["mediclaim", "health insurance"], "means": "health insurance", "law_says": "insurance on the health", "record": "act_2025:126", "basis": "law", "note": ""},
+  {"names": ["home loan", "housing loan"], "means": "money borrowed to buy or build a house", "law_says": "borrowed capital", "record": "act_2025:22", "basis": "law", "note": "Section 22 deals with the interest."},
+  {"names": ["ESOP", "ESOPs", "RSU", "RSUs"], "means": "shares given by an employer", "law_says": "specified security or sweat equity shares", "record": "act_2025:17", "basis": "law", "note": "Section 2 includes shares offered under an employees' stock option."},
+  {"names": ["VRS"], "means": "voluntary retirement scheme", "law_says": "voluntary retirement or termination of service", "record": "act_2025:19", "basis": "law", "note": ""},
+  {"names": ["leave encashment"], "means": "being paid for unused leave", "law_says": "cash equivalent of the leave salary", "record": "act_2025:19", "basis": "law", "note": ""},
+  {"names": ["F&O", "futures and options"], "means": "futures and options trading", "law_says": "trading in derivatives", "record": "act_2025:66", "basis": "usage", "note": ""},
+  {"names": ["LTCG"], "means": "long-term capital gain", "law_says": "long-term capital gain", "record": "act_2025:2", "basis": "law", "note": ""},
+  {"names": ["STCG"], "means": "short-term capital gain", "law_says": "short-term capital asset", "record": "act_2025:2", "basis": "law", "note": ""},
+  {"names": ["ELSS"], "means": "equity-linked savings scheme, a tax-saving mutual fund", "law_says": "subscription to any units of any Mutual Fund", "record": "act_2025:schedule-XV", "basis": "usage", "note": ""},
+  {"names": ["HUF"], "means": "Hindu undivided family", "law_says": "Hindu undivided family", "record": "act_2025:2", "basis": "law", "note": ""}
+]

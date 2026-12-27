@@ -45,11 +45,21 @@ def test_evidence_numbers_become_quotes_and_a_wrong_number_fails_the_check():
 @pytest.mark.parametrize("name", ["a", "b", "c"])
 def test_a_mode_changes_only_the_reader_block(name):
     def system(mode):
-        text = build(name, mode).prompt.invoke({"sources": "S", "question": "Q"}).messages[0].content
+        filled = build(name, mode).prompt.invoke({"sources": "S", "question": "Q", "names": "N"})
+        text = filled.messages[0].content
         before, rest = text.split("<reader>")
         return before + rest.split("</reader>")[1]
 
     assert system("taxpayer") == system("ca")
+
+
+def test_version_d_changes_only_the_reader_part_and_is_told_the_names():
+    def filled(mode):
+        return build("d", mode).prompt.invoke({"sources": "S", "question": "Q", "names": "NPS is"})
+
+    taxpayer, ca = (filled(m).messages[0].content.split("## ") for m in ("taxpayer", "ca"))
+    assert [i for i, (a, b) in enumerate(zip(taxpayer, ca)) if a != b] == [1]
+    assert "NPS is" in filled("ca").messages[1].content
 
 
 def test_quotes_first_asks_for_evidence_before_the_status():

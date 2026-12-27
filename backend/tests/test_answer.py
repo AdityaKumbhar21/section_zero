@@ -128,6 +128,20 @@ def test_the_checker_sees_the_whole_cited_text_but_not_other_sources():
     assert "annual value" in seen[0] and "special allowance" not in seen[0]
 
 
+def test_the_checker_is_told_the_everyday_names_in_the_question():
+    seen = []
+
+    def judge(prompt):
+        seen.append(prompt.to_string())
+        return {"parsed": verdicts("supported")}
+
+    p = pipeline(draft((1, "a sum equal to 30%")))
+    p.checker = RunnableLambda(judge)
+    p.answer("Is HRA taxable?")
+    p.answer("Repairs?")
+    assert "house rent allowance" in seen[0] and "EVERYDAY NAMES\n" not in seen[1]
+
+
 def test_an_answer_carries_its_citations_and_the_date_it_applies_from():
     answer = pipeline(draft((1, "a sum equal to 30%"))).answer("Repairs?")
     assert answer.status == "answered" and "1 April 2026" in answer.message

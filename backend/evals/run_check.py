@@ -28,6 +28,7 @@ from section_zero.core.config import Settings  # noqa: E402
 from section_zero.rag.citations.check import is_in, label  # noqa: E402
 from section_zero.rag.citations.meaning import SYSTEM, Verdict, judge  # noqa: E402
 from section_zero.rag.generation.gemini import build_checker  # noqa: E402
+from section_zero.rag.generation.names import PATH as NAMES_PATH  # noqa: E402
 from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
 from section_zero.schemas.answer import Citation, Claim  # noqa: E402
 
@@ -59,7 +60,8 @@ def main() -> int:
                      chunk_id=q["chunk_id"], parent_id="", source_url="", pdf_pages=[])
             for q in row["quotes"]])
 
-    version = hashlib.sha256((SYSTEM + (ROOT / "evals/claims.jsonl").read_text()).encode())
+    version = hashlib.sha256((SYSTEM + NAMES_PATH.read_text(encoding="utf-8")
+                              + (ROOT / "evals/claims.jsonl").read_text()).encode())
     path = Path(f"data/answers/check_{settings.check_model}_{settings.check_thinking}"
                 f"_{version.hexdigest()[:8]}.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)

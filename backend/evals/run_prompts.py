@@ -37,6 +37,7 @@ from section_zero.rag.citations.check import check  # noqa: E402
 from section_zero.rag.citations.meaning import SYSTEM as CHECK_SYSTEM  # noqa: E402
 from section_zero.rag.citations.meaning import Verdicts, check_meaning, judge  # noqa: E402
 from section_zero.rag.generation.gemini import _model, build_checker  # noqa: E402
+from section_zero.rag.generation.names import PATH as NAMES_PATH, names_in  # noqa: E402
 from section_zero.rag.generation.prompt import number_sources  # noqa: E402
 from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
 from section_zero.rag.retrieval.search import within_budget  # noqa: E402
@@ -73,9 +74,9 @@ def points_made(points: list[dict], claims: list[dict]) -> list[bool]:
 
 def fingerprint(version, settings: Settings) -> str:
     """Changes when the prompt, the fields, the models or the check's prompt change."""
-    text = version.prompt.invoke({"sources": "", "question": ""}).to_string()
+    text = version.prompt.invoke({"sources": "", "question": "", "names": ""}).to_string()
     parts = [text, json.dumps(version.schema.model_json_schema()),
-             CHECK_SYSTEM, settings.check_model, settings.check_thinking]
+             NAMES_PATH.read_text(encoding="utf-8"), CHECK_SYSTEM, settings.check_model, settings.check_thinking]
     return hashlib.sha256("".join(parts).encode()).hexdigest()[:8]
 
 
@@ -83,7 +84,8 @@ def write(version, writer, question: str, sources) -> dict:
     """The model's reply, before any check."""
     started = time.time()
     reply = writer.invoke(version.prompt.invoke(
-        {"sources": number_sources(sources), "question": question}))
+        {"sources": number_sources(sources), "question": question,
+         "names": names_in(question) or "None in this question."}))
     if reply["parsed"] is None:
         raise RuntimeError(f"badly formed answer: {reply.get('parsing_error')}")
     usage = getattr(reply["raw"], "usage_metadata", None) or {}
