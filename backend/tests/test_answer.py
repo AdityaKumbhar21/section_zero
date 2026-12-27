@@ -61,6 +61,11 @@ fish; or (b) the products of dairy farming, to the producer; under section 36(4)
     ("the payment is made ... the products of dairy farming", False),
     ("the products of dairy farming; the purchase of fish", False),     # order swapped
     ("to the producer; under section 36(5)", False),                    # wrong sub-section
+    ("the payment is made for-(a) the purchase of fish", True),         # hyphen for a dash
+    ("the purchase of fish; or ... to the producer", True),             # items skipped with dots
+    ("the purchase of fish; and ... to the producer", False),           # "or" became "and"
+    ("No deduction ... to the producer", False),                        # dots hiding words
+    ("under section 36(5)", False),
 ])
 def test_a_quote_may_skip_list_items_but_not_words(quote, ok):
     assert is_in(quote, LIST) is ok

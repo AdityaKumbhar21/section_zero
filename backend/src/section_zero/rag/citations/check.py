@@ -16,7 +16,10 @@ from section_zero.schemas.answer import Citation, Claim, Draft, Removed
 # Shorter quotes ("the assessee") match almost anything, so they prove nothing.
 MIN_WORDS = 3
 # "(a)" or "(iv)" standing alone: a list label. Not the "(4)" in "36(4)".
-LIST_LABEL = re.compile(r"(?<!\S)\((?:[a-z]{1,5}|\d{1,3})\)(?=\s)", re.I)
+LIST_LABEL = re.compile(r"(?<![\w)])\((?:[a-z]{1,5}|\d{1,3})\)(?=\s)", re.I)
+
+# "; or ..." after a list item: the dots stand for the items skipped.
+SKIPPED_ITEMS = re.compile(r";\s*(or|and)?\s*(?:\.{3}|\u2026)")
 
 
 def plain(text: str) -> str:
@@ -33,6 +36,7 @@ def is_in(quote: str, source: str) -> bool:
         return False
     if f" {wanted} " in text:
         return True
+    quote = SKIPPED_ITEMS.sub(lambda m: f" {m[1] or ''}; ", quote)
     start = 0
     for part in filter(None, map(plain, re.split(r"[;:\u2014]", quote))):
         found = text.find(f" {part} ", start)

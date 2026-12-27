@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Score written answers on a fixed set of training questions.
 
-    uv run python evals/run_answers.py            # about 30 questions
+    uv run python evals/run_answers.py            # 32 questions
     uv run python evals/run_answers.py --show     # also print every answer
 
 Answers are saved in data/answers/, so a stopped run continues where it was.
@@ -38,6 +38,8 @@ ATTEMPTS = 4
 def group(question: dict) -> str:
     if question["expect_refusal"]:
         return "refuse"
+    if question.get("expect_explain"):
+        return "explain"
     if "also_needs" in question:
         return "two places"
     return "one place" if question["wording"] == "taxpayer" else "generated"
@@ -47,7 +49,9 @@ def choose(questions: list[dict]) -> list[dict]:
     """Training questions spread evenly over each group; the same every run."""
     chosen = []
     for name, size in SIZES.items():
-        pool = [q for q in questions if group(q) == name and q["split"] == "train"]
+        # The two "explain" questions used to be refusals; kept there so the set is unchanged.
+        groups = ("refuse", "explain") if name == "refuse" else (name,)
+        pool = [q for q in questions if group(q) in groups and q["split"] == "train"]
         chosen += [pool[i * len(pool) // size] for i in range(min(size, len(pool)))]
     return chosen
 
@@ -117,7 +121,7 @@ def main() -> int:
             out.flush()
 
     print(f"{settings.answer_model}, {settings.context_tokens} tokens of law text, {path}")
-    for name in SIZES:
+    for name in (*SIZES, "explain"):
         rows = [(q, done[q["id"]]) for q in questions if group(q) == name and q["id"] in done]
         if name == "refuse":
             good = sum(a["status"] in ("not_covered", "advice") for _, a in rows)

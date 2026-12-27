@@ -1,0 +1,62 @@
+"""Tests for comparing prompt versions. No key, no network."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+EVALS = Path(__file__).resolve().parents[1] / "evals"
+sys.path.insert(0, str(EVALS))
+
+from prompt_versions import QuotesFirst, build, from_quotes_first  # noqa: E402
+from run_prompts import figures, points_made  # noqa: E402
+
+
+@pytest.mark.parametrize("text,plain", [
+    ("Rs. 1.5 lakh", "rs. 150000"),
+    ("₹50,00,000", "₹5000000"),
+    ("fifty lakh, ten thousand, 2 crore", "5000000, 10000, 20000000"),
+    ("within twelve months", "within 12 months"),
+    ("10 per cent", "10%"),
+])
+def test_amounts_are_compared_as_plain_digits(text, plain):
+    assert figures(text) == plain
+
+
+def test_a_point_marked_first_must_be_in_the_first_statement():
+    point = [{"first": True, "any": ["^yes"], "none": ["cannot"]}]
+    assert points_made(point, [{"text": "Yes, you can."}]) == [True]
+    assert points_made(point, [{"text": "It depends."}, {"text": "Yes."}]) == [False]
+    assert points_made(point, [{"text": "Yes, but you cannot."}]) == [False]
+    assert points_made(point, []) == [False]
+
+
+def test_evidence_numbers_become_quotes_and_a_wrong_number_fails_the_check():
+    draft, labels = from_quotes_first(QuotesFirst(
+        evidence=[{"number": 1, "source": 4, "quote": "some words here", "settles": "it"}],
+        status="answered",
+        statements=[{"evidence": [1, 9], "text": "Yes.", "label": "main"}]))
+    assert [q.source for q in draft.claims[0].quotes] == [4, 0] and labels == ["main"]
+
+
+@pytest.mark.parametrize("name", ["a", "b", "c"])
+def test_a_mode_changes_only_the_reader_block(name):
+    def system(mode):
+        text = build(name, mode).prompt.invoke({"sources": "S", "question": "Q"}).messages[0].content
+        before, rest = text.split("<reader>")
+        return before + rest.split("</reader>")[1]
+
+    assert system("taxpayer") == system("ca")
+
+
+def test_quotes_first_asks_for_evidence_before_the_status():
+    assert list(QuotesFirst.model_fields) == ["evidence", "status", "statements"]
+
+
+def test_every_checklist_entry_is_a_real_question():
+    points = json.loads((EVALS / "key_points.json").read_text(encoding="utf-8"))
+    ids = {json.loads(line)["id"] for line in (EVALS / "golden.jsonl").open(encoding="utf-8")}
+    assert {k for k in points if not k.startswith("_")} <= ids
