@@ -7,6 +7,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Status = Literal["answered", "not_covered", "advice"]
+# Why sound statements are held back when the first one, the direct answer, fails.
+DIRECT_ANSWER_FAILED = "the direct answer failed a check"
 
 
 class Quote(BaseModel):

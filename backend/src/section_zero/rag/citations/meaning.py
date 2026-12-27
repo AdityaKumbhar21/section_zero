@@ -14,7 +14,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
 from section_zero.rag.generation.names import names_in
-from section_zero.schemas.answer import Claim, Removed
+from section_zero.schemas.answer import DIRECT_ANSWER_FAILED, Claim, Removed
 
 SYSTEM = """\
 You check statements about Indian income-tax law against the official text. Judge only \
@@ -90,7 +90,7 @@ def check_meaning(checker: Any, question: str, claims: Sequence[Claim],
             kept.append(claim)
             continue
         reason = (f"{verdict.verdict}: {verdict.reason}" if verdict.verdict != "supported"
-                  else "the direct answer failed the check")
+                  else DIRECT_ANSWER_FAILED)
         removed.append(Removed(text=claim.text, quotes=[c.quote for c in claim.citations],
                                reason=reason))
     return kept, removed

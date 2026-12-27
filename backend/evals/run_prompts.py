@@ -34,6 +34,7 @@ from run_eval import build_retrievers  # noqa: E402
 from langchain_core.rate_limiters import InMemoryRateLimiter  # noqa: E402
 from section_zero.core.config import Settings  # noqa: E402
 from section_zero.rag.citations.check import check  # noqa: E402
+from section_zero.rag.citations.figures import in_digits  # noqa: E402
 from section_zero.rag.citations.meaning import SYSTEM as CHECK_SYSTEM  # noqa: E402
 from section_zero.rag.citations.meaning import Verdicts, check_meaning, judge  # noqa: E402
 from section_zero.rag.generation.gemini import _model, build_checker  # noqa: E402
@@ -44,26 +45,11 @@ from section_zero.rag.retrieval.search import within_budget  # noqa: E402
 
 PER_MINUTE = 14  # the free tier refuses the 16th request in a minute
 REFUSALS = ("not_covered", "advice")
-WORDS = {w: str(n) for n, w in enumerate(
-    "one two three four five six seven eight nine ten eleven twelve".split(), 1)}
-WORDS |= {w: str(n * 10) for n, w in enumerate(
-    "ten twenty thirty forty fifty sixty seventy eighty ninety".split(), 1)}
-SIZES = {"thousand": 1e3, "lakh": 1e5, "crore": 1e7}
-
-
-def figures(text: str) -> str:
-    """Lower case, with amounts as plain digits: "Rs. 1.5 lakh" and "₹1,50,000" both
-    become 150000, "fifty lakh" 5000000, and "twelve months" "12 months"."""
-    text = re.sub(r"(?<=\d),(?=\d)", "", text.lower())
-    text = re.sub(r"\b(" + "|".join(WORDS) + r")\b", lambda m: WORDS[m[1]], text)
-    text = re.sub(r"\s*(?:per cent|percent)\b", "%", text)
-    return re.sub(r"(\d+(?:\.\d+)?)\s*(thousand|lakh|crore)s?\b",
-                  lambda m: str(round(float(m[1]) * SIZES[m[2]])), text)
 
 
 def points_made(points: list[dict], claims: list[dict]) -> list[bool]:
     """Whether the shown answer makes each point on the checklist."""
-    texts = [figures(c["text"]) for c in claims]
+    texts = [in_digits(c["text"]) for c in claims]
     made = []
     for point in points:
         text = (texts[0] if texts else "") if point.get("first") else "\n".join(texts)
@@ -116,7 +102,7 @@ def finish(version, row: dict, sources, question: str, verdicts: dict[str, dict]
     label_of = dict(zip((c.text for c in draft.claims), labels))
     status, claims, removed = draft.status, [], []
     if status == "answered":
-        claims, removed = check(draft, sources)
+        claims, removed = check(draft, sources, question)
         claims, failed = check_meaning(Replay(claims, verdicts), question, claims, sources)
         removed += failed
         status = "answered" if claims else "unverified"
@@ -143,9 +129,10 @@ def summary(name: str, runs: list[dict[str, dict]], questions: list[dict], point
                  if group(q) == kind and q["id"] in run]
         row[kind] = f"{sum(a['status'] in wanted for a in found)}/{len(found)}"
     every = [a for run in runs for a in run.values()]
-    quote = sum(r["reason"].startswith("quote") for a in every for r in a["removed"])
-    row["removed (quote+meaning)"] = (
-        f"{quote}+{sum(len(a['removed']) for a in every) - quote} of "
+    reasons = [r["reason"] for a in every for r in a["removed"]]
+    quote, number = (sum(r.startswith(w) for r in reasons) for w in ("quote", "number"))
+    row["removed (quo+num+mean)"] = (
+        f"{quote}+{number}+{len(reasons) - quote - number} of "
         f"{sum(a['drafted'] for a in every)}")
     done = [a for a in every if a["status"] == "answered"]
     if done:
@@ -233,7 +220,8 @@ def main() -> int:
             row = replies[name, run].get(question["id"])
             draft = row and version.to_draft(version.schema.model_validate(row["reply"]))[0]
             if draft and draft.status == "answered":
-                found |= {claim_key(c): c for c in check(draft, sources[question["id"]])[0]}
+                found |= {claim_key(c): c for c in check(
+                    draft, sources[question["id"]], question["question"])[0]}
         return {k: c for k, c in found.items() if (question["id"], k) not in verdicts[name]}
 
     def check_one(job) -> None:

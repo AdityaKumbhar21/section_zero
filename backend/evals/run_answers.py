@@ -138,7 +138,7 @@ def main() -> int:
     removed = sum(len(a["removed"]) for a in answers)
     total = removed + sum(len(a["claims"]) for a in answers)
     times = sorted(a["seconds"] for a in answers) or [0]
-    print(f"claims: {total}, of which {removed} removed by the two checks")
+    print(f"claims: {total}, of which {removed} removed by the checks")
     print(f"answers that needed more than one attempt: {sum(a['attempts'] > 1 for a in answers)}")
     print(f"seconds per answer: median {times[len(times) // 2]}, slowest {times[-1]}")
 

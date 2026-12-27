@@ -110,6 +110,19 @@ def test_if_the_direct_answer_is_wrong_nothing_is_shown():
     assert answer.status == "unverified" and answer.claims == [] and len(answer.removed) == 2
 
 
+@pytest.mark.parametrize("bad", [
+    {"text": "No.", "quotes": [{"source": 1, "quote": "not in the law at all"}]},
+    {"text": "No, 40%.", "quotes": [{"source": 1, "quote": "a sum equal to 30%"}]},
+])
+def test_conditions_are_not_shown_without_the_direct_answer(bad):
+    """Live, "you cannot claim HRA" was cut and its conditions read like a yes."""
+    good = {"text": "30% is the limit.", "quotes": [{"source": 1, "quote": "a sum equal to 30%"}]}
+    answer = pipeline(Draft(status="answered", claims=[bad, good])).answer("Repairs?")
+    assert answer.status == "unverified" and answer.claims == [] and len(answer.removed) == 2
+    answer = pipeline(Draft(status="answered", claims=[good, bad])).answer("Repairs?")
+    assert [c.text for c in answer.claims] == ["30% is the limit."]
+
+
 def test_a_statement_the_checker_skipped_is_not_shown():
     answer = pipeline(two_claims(), judged=verdicts("supported")).answer("Repairs?")
     assert [r.reason for r in answer.removed] == ["unsupported: not checked"]

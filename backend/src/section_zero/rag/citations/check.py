@@ -1,6 +1,7 @@
-"""Checks each quote the model gives against the source it names.
+"""Checks each quote against the source it names, and each number against the
+cited text.
 
-This proves the quoted words are in the law. It does not prove the statement
+This proves the words and figures are in the law. It does not prove the statement
 follows from them; that is meaning.py's job.
 """
 
@@ -11,7 +12,9 @@ from typing import Sequence
 
 from langchain_core.documents import Document
 
-from section_zero.schemas.answer import Citation, Claim, Draft, Removed
+from section_zero.rag.citations.figures import unsupported_numbers
+from section_zero.rag.generation.names import names_in
+from section_zero.schemas.answer import DIRECT_ANSWER_FAILED, Citation, Claim, Draft, Removed
 
 # Shorter quotes ("the assessee") match almost anything, so they prove nothing.
 MIN_WORDS = 3
@@ -57,12 +60,14 @@ def label(metadata: dict) -> str:
     return f"{name}, {metadata['doc_label']}"
 
 
-def check(draft: Draft, sources: Sequence[Document]) -> tuple[list[Claim], list[Removed]]:
-    """The claims whose every quote is really in its source, and the claims that
-    failed, with their quotes. One bad quote fails its claim."""
+def check(draft: Draft, sources: Sequence[Document],
+          question: str = "") -> tuple[list[Claim], list[Removed]]:
+    """The claims whose every quote and number is really in the text they cite, and
+    the claims that failed. A number may also come from the question. If the first
+    claim, the direct answer, fails, all go: the rest alone could mislead."""
     kept, removed = [], []
     for claim in draft.claims:
-        citations = []
+        citations, texts = [], [question, names_in(question)]
         for quote in claim.quotes:
             if not 1 <= quote.source <= len(sources):
                 break
@@ -70,15 +75,25 @@ def check(draft: Draft, sources: Sequence[Document]) -> tuple[list[Claim], list[
             metadata = source.metadata
             if not is_in(quote.quote, source.page_content):
                 break
+            texts.append(source.page_content)
             citations.append(Citation(
                 label=label(metadata), quote=quote.quote,
                 chunk_id=metadata["chunk_id"], parent_id=metadata["parent_id"],
                 source_url=metadata.get("source_url") or "",
                 pdf_pages=metadata.get("pdf_pages") or [],
             ))
-        if citations and len(citations) == len(claim.quotes):
-            kept.append(Claim(text=claim.text, citations=citations))
-        else:
+        reason = ""
+        if not citations or len(citations) < len(claim.quotes):
+            reason = "quote not found in the source"
+        elif wrong := unsupported_numbers(claim.text, *texts):
+            reason = f"number not in the cited text: {', '.join(sorted(wrong))}"
+        if reason:
             removed.append(Removed(text=claim.text, quotes=[q.quote for q in claim.quotes],
-                                   reason="quote not found in the source"))
+                                   reason=reason))
+        else:
+            kept.append(Claim(text=claim.text, citations=citations))
+    if removed and removed[0].text == draft.claims[0].text:
+        removed += [Removed(text=c.text, quotes=[q.quote for q in c.citations],
+                            reason=DIRECT_ANSWER_FAILED) for c in kept]
+        kept = []
     return kept, removed

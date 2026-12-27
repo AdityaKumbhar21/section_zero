@@ -12,18 +12,7 @@ EVALS = Path(__file__).resolve().parents[1] / "evals"
 sys.path.insert(0, str(EVALS))
 
 from prompt_versions import QuotesFirst, build, from_quotes_first  # noqa: E402
-from run_prompts import figures, points_made  # noqa: E402
-
-
-@pytest.mark.parametrize("text,plain", [
-    ("Rs. 1.5 lakh", "rs. 150000"),
-    ("₹50,00,000", "₹5000000"),
-    ("fifty lakh, ten thousand, 2 crore", "5000000, 10000, 20000000"),
-    ("within twelve months", "within 12 months"),
-    ("10 per cent", "10%"),
-])
-def test_amounts_are_compared_as_plain_digits(text, plain):
-    assert figures(text) == plain
+from run_prompts import points_made  # noqa: E402
 
 
 def test_a_point_marked_first_must_be_in_the_first_statement():

@@ -60,7 +60,7 @@ class Pipeline:
 
         status, claims, removed = draft.status, [], []
         if status == "answered":
-            claims, removed = check(draft, sources)
+            claims, removed = check(draft, sources, question)
             claims, failed = check_meaning(self.checker, question, claims, sources)
             removed += failed
             status = "answered" if claims else "unverified"
