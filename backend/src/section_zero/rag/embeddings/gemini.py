@@ -53,6 +53,8 @@ def is_rate_limit(error: BaseException) -> bool:
     text = str(error).lower()
     return "429" in text or "resource_exhausted" in text or "quota" in text
 
+RECENT_QUESTIONS = 100
+
 
 class PacedEmbeddings(Embeddings):
     """Wraps an embedding model so each call waits for its token cost first and
@@ -64,6 +66,7 @@ class PacedEmbeddings(Embeddings):
         self.settings = settings
         self.limiter = pace(settings)
         self._count = None
+        self._recent: dict[str, list[float]] = {}  # latest questions, already embedded
 
     def _tokens(self, texts: list[str]) -> int:
         """Total tokens across these texts, using the same tiktoken counter the
@@ -105,7 +108,14 @@ class PacedEmbeddings(Embeddings):
     def embed_query(self, text: str) -> list[float]:
         """One vector for a search question. Separate from embed_documents
         because Gemini places a question near the passages that answer it."""
-        return self._call(lambda: self.inner.embed_query(text), [text], self._tokens([text]))
+        # One answer searches with the same question several times; pay for it once.
+        if text not in self._recent:
+            vector = self._call(lambda: self.inner.embed_query(text), [text], self._tokens([text]))
+            while len(self._recent) >= RECENT_QUESTIONS:
+                self._recent.pop(next(iter(self._recent)), None)
+            self._recent[text] = vector
+            return vector
+        return self._recent[text]
 
 
 def build_embeddings(settings: Settings, *, paced: bool = True) -> Embeddings:

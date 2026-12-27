@@ -30,6 +30,8 @@ from section_zero.rag.generation.names import PATH as NAMES_PATH  # noqa: E402
 from section_zero.rag.generation.prompt import RETRY, SYSTEM  # noqa: E402
 from section_zero.rag.pipeline import Pipeline  # noqa: E402
 from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
+from section_zero.rag.retrieval.extras import Extras  # noqa: E402
+from section_zero.rag.retrieval.linked import load_heading_links  # noqa: E402
 from section_zero.rag.retrieval.search import within_budget  # noqa: E402
 
 SIZES = {"one place": 12, "two places": 6, "generated": 4, "refuse": 10}
@@ -98,10 +100,17 @@ def main() -> int:
     documents = load_documents(settings.chunks_path)
     where = argparse.Namespace(collection=None, qdrant_url=None)
     retriever = dict(build_retrievers(["hybrid"], documents, where))["hybrid"]
+    extras = Extras(retriever.retrievers[1].vectorstore, documents,
+                    load_heading_links(settings.links_path))
     pipeline = Pipeline(retriever, build_writer(settings), build_checker(settings),
-                        settings.answer_model, settings.context_tokens)
+                        settings.answer_model, settings.context_tokens, extras)
 
-    version = hashlib.sha256((SYSTEM + RETRY + "whole cited sections" + CHECK_SYSTEM
+    def sent(question: str) -> list:
+        """The chunks the model is given."""
+        kept = within_budget(retriever.invoke(question), settings.context_tokens)
+        return [*kept, *extras(question, kept)]
+
+    version = hashlib.sha256((SYSTEM + RETRY + "whole cited sections, extras" + CHECK_SYSTEM
                               + NAMES_PATH.read_text(encoding="utf-8") + settings.check_model
                               + settings.check_thinking).encode()).hexdigest()[:8]
     path = Path(f"data/answers/{settings.answer_model}_{settings.context_tokens}_{version}.jsonl")
@@ -143,8 +152,8 @@ def main() -> int:
             continue
         answered = sum(a["status"] == "answered" for _, a in rows)
         cited = sum(right_provisions(q, a) for q, a in rows)
-        found = sum(all(any(squash(p["answer_contains"]) in squash(d.metadata["text"]) for d in
-                            within_budget(retriever.invoke(q["question"]), settings.context_tokens))
+        found = sum(all(any(squash(p["answer_contains"]) in squash(d.metadata["text"])
+                            for d in sent(q["question"]))
                         for p in pieces(q)) for q, _ in rows)
         print(f"{name:11s} {found}/{len(rows)} found by search, {answered} answered, "
               f"{cited} cite every provision needed")

@@ -40,6 +40,7 @@ class Pipeline:
     checker: Any
     model_name: str
     context_tokens: int
+    extras: Any = None  # adds what the search results point to; see retrieval/extras.py
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "Pipeline":
@@ -47,6 +48,8 @@ class Pipeline:
         from section_zero.rag.embeddings.gemini import build_embeddings
         from section_zero.rag.generation.gemini import build_checker, build_writer
         from section_zero.rag.retrieval import qdrant
+        from section_zero.rag.retrieval.extras import Extras
+        from section_zero.rag.retrieval.linked import load_heading_links
         from section_zero.rag.retrieval.documents import load_documents
         from section_zero.rag.retrieval.search import check_index_matches, hybrid_retriever
 
@@ -55,12 +58,15 @@ class Pipeline:
         store = qdrant.build_store(client, settings, build_embeddings(settings))
         check_index_matches(store, documents, settings.collection)
         return cls(hybrid_retriever(documents, store), build_writer(settings),
-                   build_checker(settings), settings.answer_model, settings.context_tokens)
+                   build_checker(settings), settings.answer_model, settings.context_tokens,
+                   Extras(store, documents, load_heading_links(settings.links_path)))
 
     def answer(self, question: str) -> Answer:
         """Raises if search or the model fails: an outage must not look like
         "the law does not cover this"."""
         sources = within_budget(self.retriever.invoke(question), self.context_tokens)
+        if self.extras:
+            sources = [*sources, *self.extras(question, sources)]
         prompt = PROMPT.invoke({"sources": number_sources(sources), "question": question})
         draft, first_try = self._write(prompt), []
         if draft.status == "advice" and re.search(r"\bregimes?\b", question, re.I):

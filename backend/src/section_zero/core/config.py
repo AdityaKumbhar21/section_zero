@@ -73,6 +73,7 @@ class Settings:
     check_thinking: str = DEFAULT_CHECK_THINKING
 
     chunks_path: Path = Path("data/chunks/chunks.jsonl")
+    links_path: Path = Path("data/parsed/links.jsonl")  # from scripts/build_links.py
 
     @classmethod
     def from_env(cls) -> "Settings":

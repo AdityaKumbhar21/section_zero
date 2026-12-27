@@ -12,6 +12,8 @@ from functools import lru_cache
 from pathlib import Path
 
 PATH = Path(__file__).resolve().parents[4] / "data" / "everyday_names.json"
+# These show the law's word for a name, not the rule about it.
+ONLY_WORDING = {"act_2025:2", "act_2025:4", "act_2025:402"}
 
 
 @lru_cache
@@ -19,13 +21,25 @@ def load_names(path: Path = PATH) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def names_in(question: str) -> str:
-    """One line for each listed name in the question, or "" if there are none."""
-    lines = []
+def _entries_in(question: str) -> list[tuple[str, dict]]:
+    """Each listed entry the question uses, with the name it used."""
+    found = []
     for entry in load_names():
         used = next((n for n in entry["names"] if re.search(
             rf"(?<!\w){re.escape(n)}(?!\w)", question, re.I)), None)
         if used:
-            line = f'- "{used}" means {entry["means"]}. The law\'s words: "{entry["law_says"]}".'
-            lines.append(f"{line} {entry['note']}".rstrip())
-    return "\n".join(lines)
+            found.append((used, entry))
+    return found
+
+
+def names_in(question: str) -> str:
+    """One line for each listed name in the question, or "" if there are none."""
+    return "\n".join(
+        f'- "{used}" means {e["means"]}. The law\'s words: "{e["law_says"]}". {e["note"]}'.rstrip()
+        for used, e in _entries_in(question))
+
+
+def records_named(question: str) -> list[str]:
+    """The sections that hold the rule for the names in the question."""
+    return list(dict.fromkeys(e["record"] for _, e in _entries_in(question)
+                              if e["record"] not in ONLY_WORDING))
