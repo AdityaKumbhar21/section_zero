@@ -42,12 +42,20 @@ class Claim(BaseModel):
     citations: list[Citation]
 
 
+class Removed(BaseModel):
+    """A statement left out of the answer, and why. Kept for logs and scoring."""
+
+    text: str
+    quotes: list[str]
+    reason: str
+
+
 class Answer(BaseModel):
-    """What the reader sees. `removed` holds statements that failed the check."""
+    """What the reader sees, plus what was left out."""
 
     question: str
     status: Status | Literal["unverified"]
     claims: list[Claim] = []
-    removed: list[DraftClaim] = []
+    removed: list[Removed] = []
     message: str = ""
     model: str = ""

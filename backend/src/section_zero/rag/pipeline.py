@@ -1,4 +1,4 @@
-"""Question in, checked answer out: search, write, check the quotes."""
+"""Question in, checked answer out: search, write, check quotes, check meaning."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any
 
 from section_zero.core.config import Settings
 from section_zero.rag.citations.check import check
+from section_zero.rag.citations.meaning import check_meaning
 from section_zero.rag.generation.prompt import PROMPT, number_sources
 from section_zero.rag.retrieval.search import within_budget
 from section_zero.schemas.answer import Answer
@@ -22,10 +23,11 @@ MESSAGES = {
 
 @dataclass
 class Pipeline:
-    """Holds the search and the model, so tests can pass in fakes for both."""
+    """Holds the search and the models, so tests can pass in fakes for all."""
 
     retriever: Any
     writer: Any
+    checker: Any
     model_name: str
     context_tokens: int
 
@@ -33,7 +35,7 @@ class Pipeline:
     def from_settings(cls, settings: Settings) -> "Pipeline":
         """The real thing: hybrid search over Qdrant, and Gemini."""
         from section_zero.rag.embeddings.gemini import build_embeddings
-        from section_zero.rag.generation.gemini import build_writer
+        from section_zero.rag.generation.gemini import build_checker, build_writer
         from section_zero.rag.retrieval import qdrant
         from section_zero.rag.retrieval.documents import load_documents
         from section_zero.rag.retrieval.search import check_index_matches, hybrid_retriever
@@ -43,7 +45,7 @@ class Pipeline:
         store = qdrant.build_store(client, settings, build_embeddings(settings))
         check_index_matches(store, documents, settings.collection)
         return cls(hybrid_retriever(documents, store), build_writer(settings),
-                   settings.answer_model, settings.context_tokens)
+                   build_checker(settings), settings.answer_model, settings.context_tokens)
 
     def answer(self, question: str) -> Answer:
         """Raises if search or the model fails: an outage must not look like
@@ -59,6 +61,8 @@ class Pipeline:
         status, claims, removed = draft.status, [], []
         if status == "answered":
             claims, removed = check(draft, sources)
+            claims, failed = check_meaning(self.checker, question, claims, sources)
+            removed += failed
             status = "answered" if claims else "unverified"
         return Answer(question=question, status=status, claims=claims, removed=removed,
                       message=MESSAGES[status], model=self.model_name)

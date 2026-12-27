@@ -31,7 +31,7 @@ def main() -> int:
         for c in claim.citations:
             print(f'    {c.label}: "{" ".join(c.quote.split())}"')
     if answer.removed:
-        print(f"\n{len(answer.removed)} statement(s) left out: the quote could not be matched to the law's text.")
+        print(f"\n{len(answer.removed)} statement(s) left out: they did not match the law's text.")
     print(f"\n{answer.message}")
     for url in sorted({c.source_url for claim in answer.claims for c in claim.citations}):
         print(f"Official text: {url}")

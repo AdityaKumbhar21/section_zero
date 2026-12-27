@@ -47,6 +47,7 @@ DEFAULT_BATCH_TEXTS = 25   # ~9,000 tokens at the corpus average of 346
 # tokens search finds 99.4% of one-place taxpayer answers (docs/PLAN.md).
 DEFAULT_ANSWER_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_CONTEXT_TOKENS = 6_000
+DEFAULT_CHECK_THINKING = "low"
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,8 @@ class Settings:
 
     answer_model: str = DEFAULT_ANSWER_MODEL
     context_tokens: int = DEFAULT_CONTEXT_TOKENS
+    check_model: str = DEFAULT_ANSWER_MODEL
+    check_thinking: str = DEFAULT_CHECK_THINKING
 
     chunks_path: Path = Path("data/chunks/chunks.jsonl")
 
@@ -90,6 +93,8 @@ class Settings:
             batch_tokens=num("EMBEDDING_BATCH_TOKENS", DEFAULT_BATCH_TOKENS),
             answer_model=os.getenv("ANSWER_MODEL") or DEFAULT_ANSWER_MODEL,
             context_tokens=num("ANSWER_CONTEXT_TOKENS", DEFAULT_CONTEXT_TOKENS),
+            check_model=os.getenv("CHECK_MODEL") or DEFAULT_ANSWER_MODEL,
+            check_thinking=os.getenv("CHECK_THINKING") or DEFAULT_CHECK_THINKING,
         )
 
     def require_key(self) -> str:

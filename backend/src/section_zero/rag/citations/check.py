@@ -1,7 +1,7 @@
 """Checks each quote the model gives against the source it names.
 
 This proves the quoted words are in the law. It does not prove the statement
-follows from them; that is scored separately.
+follows from them; that is meaning.py's job.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Sequence
 
 from langchain_core.documents import Document
 
-from section_zero.schemas.answer import Citation, Claim, Draft, DraftClaim
+from section_zero.schemas.answer import Citation, Claim, Draft, Removed
 
 # Shorter quotes ("the assessee") match almost anything, so they prove nothing.
 MIN_WORDS = 3
@@ -53,7 +53,7 @@ def label(metadata: dict) -> str:
     return f"{name}, {metadata['doc_label']}"
 
 
-def check(draft: Draft, sources: Sequence[Document]) -> tuple[list[Claim], list[DraftClaim]]:
+def check(draft: Draft, sources: Sequence[Document]) -> tuple[list[Claim], list[Removed]]:
     """The claims whose every quote is really in its source, and the claims that
     failed, with their quotes. One bad quote fails its claim."""
     kept, removed = [], []
@@ -75,5 +75,6 @@ def check(draft: Draft, sources: Sequence[Document]) -> tuple[list[Claim], list[
         if citations and len(citations) == len(claim.quotes):
             kept.append(Claim(text=claim.text, citations=citations))
         else:
-            removed.append(claim)
+            removed.append(Removed(text=claim.text, quotes=[q.quote for q in claim.quotes],
+                                   reason="quote not found in the source"))
     return kept, removed

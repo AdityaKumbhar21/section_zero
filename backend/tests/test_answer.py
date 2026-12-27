@@ -7,6 +7,7 @@ from langchain_core.documents import Document
 from langchain_core.runnables import RunnableLambda
 
 from section_zero.rag.citations.check import check, is_in, label
+from section_zero.rag.citations.meaning import Verdicts
 from section_zero.rag.pipeline import Pipeline
 from section_zero.schemas.answer import Draft
 
@@ -69,13 +70,57 @@ def test_table_rows_are_labelled_by_row():
     assert label(HRA.metadata) == "Schedule III, Sl. No. 11, Income-tax Act, 2025"
 
 
-def pipeline(reply, seen=None, budget=1000):
+def verdicts(*names):
+    return Verdicts(verdicts=[{"statement": n, "reason": "because", "verdict": v}
+                              for n, v in enumerate(names, 1)])
+
+
+def pipeline(reply, seen=None, budget=1000, judged=None):
     def write(prompt):
         if seen is not None:
             seen.append(prompt.to_string())
         return {"parsed": reply, "parsing_error": "bad json"}
 
-    return Pipeline(RunnableLambda(lambda _q: [RENT, HRA]), RunnableLambda(write), "fake", budget)
+    def judge(prompt):
+        return {"parsed": judged or verdicts("supported"), "parsing_error": None}
+
+    return Pipeline(RunnableLambda(lambda _q: [RENT, HRA]), RunnableLambda(write),
+                    RunnableLambda(judge), "fake", budget)
+
+
+def two_claims():
+    quote = [{"source": 1, "quote": "a sum equal to 30%"}]
+    return Draft(status="answered", claims=[{"text": "Yes, 30%.", "quotes": quote},
+                                            {"text": "No bills needed.", "quotes": quote}])
+
+
+def test_a_statement_that_does_not_follow_is_removed_with_the_reason():
+    answer = pipeline(two_claims(), judged=verdicts("supported", "unsupported")).answer("Repairs?")
+    assert [c.text for c in answer.claims] == ["Yes, 30%."]
+    assert answer.removed[0].reason == "unsupported: because"
+
+
+def test_if_the_direct_answer_is_wrong_nothing_is_shown():
+    answer = pipeline(two_claims(), judged=verdicts("contradicted", "supported")).answer("Repairs?")
+    assert answer.status == "unverified" and answer.claims == [] and len(answer.removed) == 2
+
+
+def test_a_statement_the_checker_skipped_is_not_shown():
+    answer = pipeline(two_claims(), judged=verdicts("supported")).answer("Repairs?")
+    assert [r.reason for r in answer.removed] == ["unsupported: not checked"]
+
+
+def test_the_checker_sees_the_whole_cited_text_but_not_other_sources():
+    seen = []
+
+    def judge(prompt):
+        seen.append(prompt.to_string())
+        return {"parsed": verdicts("supported")}
+
+    p = pipeline(draft((1, "a sum equal to 30%")))
+    p.checker = RunnableLambda(judge)
+    p.answer("Repairs?")
+    assert "annual value" in seen[0] and "special allowance" not in seen[0]
 
 
 def test_an_answer_carries_its_citations_and_the_date_it_applies_from():

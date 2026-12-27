@@ -5,7 +5,7 @@
     uv run python evals/run_answers.py --show     # also print every answer
 
 Answers are saved in data/answers/, so a stopped run continues where it was.
-Changing the model, the prompt or the amount of text starts a new file.
+Changing a model, a prompt or the amount of text starts a new file.
 """
 
 from __future__ import annotations
@@ -24,7 +24,8 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "evals")]
 from run_eval import build_retrievers, pieces, squash  # noqa: E402
 from section_zero.core.config import Settings  # noqa: E402
 from section_zero.rag.embeddings.gemini import is_rate_limit, wait_for  # noqa: E402
-from section_zero.rag.generation.gemini import build_writer  # noqa: E402
+from section_zero.rag.generation.gemini import build_checker, build_writer  # noqa: E402
+from section_zero.rag.citations.meaning import SYSTEM as CHECK_SYSTEM  # noqa: E402
 from section_zero.rag.generation.prompt import SYSTEM  # noqa: E402
 from section_zero.rag.pipeline import Pipeline  # noqa: E402
 from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
@@ -57,6 +58,19 @@ def right_provisions(question: dict, answer: dict) -> bool:
     return all(piece["expect_record"] in cited for piece in pieces(question))
 
 
+def with_retries(call):
+    """The result and the number of attempts, waiting when the model is busy."""
+    for attempt in range(ATTEMPTS):
+        try:
+            return call(), attempt + 1
+        except Exception as error:
+            busy = is_rate_limit(error) or any(code in str(error) for code in ("503", "504"))
+            if not busy or attempt == ATTEMPTS - 1:
+                raise
+            time.sleep(wait_for(error, attempt))
+    raise RuntimeError("unreachable")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--show", action="store_true")
@@ -67,10 +81,11 @@ def main() -> int:
     documents = load_documents(settings.chunks_path)
     where = argparse.Namespace(collection=None, qdrant_url=None)
     retriever = dict(build_retrievers(["hybrid"], documents, where))["hybrid"]
-    pipeline = Pipeline(retriever, build_writer(settings), settings.answer_model,
-                        settings.context_tokens)
+    pipeline = Pipeline(retriever, build_writer(settings), build_checker(settings),
+                        settings.answer_model, settings.context_tokens)
 
-    version = hashlib.sha256(SYSTEM.encode()).hexdigest()[:8]
+    version = hashlib.sha256((SYSTEM + CHECK_SYSTEM + settings.check_model
+                              + settings.check_thinking).encode()).hexdigest()[:8]
     path = Path(f"data/answers/{settings.answer_model}_{settings.context_tokens}_{version}.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
     done = {}
@@ -80,17 +95,16 @@ def main() -> int:
     questions = choose([json.loads(line) for line in (ROOT / "evals/golden.jsonl").open()])
 
     def ask(question: dict) -> dict:
-        for attempt in range(ATTEMPTS):
+        def once() -> dict:
             started = time.time()
-            try:
-                answer = pipeline.answer(question["question"]).model_dump()
-                return {"id": question["id"], "seconds": round(time.time() - started, 1),
-                        "attempts": attempt + 1, **answer}
-            except Exception as error:
-                busy = is_rate_limit(error) or any(code in str(error) for code in ("503", "504"))
-                if not busy or attempt == ATTEMPTS - 1:
-                    return {"id": question["id"], "error": str(error)[:300]}
-                time.sleep(wait_for(error, attempt))
+            answer = pipeline.answer(question["question"]).model_dump()
+            return {"id": question["id"], "seconds": round(time.time() - started, 1), **answer}
+
+        try:
+            result, attempts = with_retries(once)
+            return {**result, "attempts": attempts}
+        except Exception as error:
+            return {"id": question["id"], "error": str(error)[:300]}
 
     failed = []
     with ThreadPoolExecutor(args.workers) as pool, path.open("a", encoding="utf-8") as out:
@@ -120,7 +134,7 @@ def main() -> int:
     removed = sum(len(a["removed"]) for a in answers)
     total = removed + sum(len(a["claims"]) for a in answers)
     times = sorted(a["seconds"] for a in answers) or [0]
-    print(f"claims: {total}, of which {removed} removed because a quote was not in the source")
+    print(f"claims: {total}, of which {removed} removed by the two checks")
     print(f"answers that needed more than one attempt: {sum(a['attempts'] > 1 for a in answers)}")
     print(f"seconds per answer: median {times[len(times) // 2]}, slowest {times[-1]}")
 
@@ -134,7 +148,7 @@ def main() -> int:
             for claim in a["claims"]:
                 print(f"  - {claim['text']}  <{'; '.join(c['label'] for c in claim['citations'])}>")
             for text in a["removed"]:
-                print(f"  x {text['text']}  <{[q['quote'] for q in text['quotes']]}>")
+                print(f"  x {text['text']}  <{text['reason']}>")
     for f in failed:
         print(f"\nFAILED {f['id']}: {f['error']}")
     return 1 if failed else 0
