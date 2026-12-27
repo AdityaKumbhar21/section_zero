@@ -13,6 +13,7 @@ from typing import Sequence
 from langchain_core.documents import Document
 
 from section_zero.rag.citations.figures import unsupported_numbers
+from section_zero.rag.citations.regime import REASON as REGIME_REASON, wrong_way_round
 from section_zero.rag.generation.names import names_in
 from section_zero.schemas.answer import DIRECT_ANSWER_FAILED, Citation, Claim, Draft, Removed
 
@@ -93,6 +94,8 @@ def check(draft: Draft, sources: Sequence[Document],
             reason = "quote not found in the source"
         elif wrong := unsupported_numbers(claim.text, *texts):
             reason = f"number not in the cited text: {', '.join(sorted(wrong))}"
+        elif wrong_way_round(claim.text):
+            reason = REGIME_REASON
         if reason:
             removed.append(Removed(text=claim.text, quotes=[q.quote for q in claim.quotes],
                                    reason=reason))

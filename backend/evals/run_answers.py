@@ -26,6 +26,7 @@ from section_zero.core.config import Settings  # noqa: E402
 from section_zero.rag.embeddings.gemini import is_rate_limit, wait_for  # noqa: E402
 from section_zero.rag.generation.gemini import build_checker, build_writer  # noqa: E402
 from section_zero.rag.citations.meaning import SYSTEM as CHECK_SYSTEM  # noqa: E402
+from section_zero.rag.generation.names import PATH as NAMES_PATH  # noqa: E402
 from section_zero.rag.generation.prompt import RETRY, SYSTEM  # noqa: E402
 from section_zero.rag.pipeline import Pipeline  # noqa: E402
 from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
@@ -100,7 +101,8 @@ def main() -> int:
     pipeline = Pipeline(retriever, build_writer(settings), build_checker(settings),
                         settings.answer_model, settings.context_tokens)
 
-    version = hashlib.sha256((SYSTEM + RETRY + CHECK_SYSTEM + settings.check_model
+    version = hashlib.sha256((SYSTEM + RETRY + "whole cited sections" + CHECK_SYSTEM
+                              + NAMES_PATH.read_text(encoding="utf-8") + settings.check_model
                               + settings.check_thinking).encode()).hexdigest()[:8]
     path = Path(f"data/answers/{settings.answer_model}_{settings.context_tokens}_{version}.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)

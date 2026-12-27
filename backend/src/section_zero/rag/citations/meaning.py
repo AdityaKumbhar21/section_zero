@@ -57,11 +57,14 @@ def judge(checker: Any, question: str, claims: Sequence[Claim],
     """One verdict per claim, in order. A claim the model skipped counts as
     unsupported, so nothing unchecked is ever shown."""
     cited = {c.chunk_id for claim in claims for c in claim.citations}
+    # Every part of a cited section, not just the cited one: 202(4) speaks of "an
+    # option", and only 202(1) shows it is an option to leave the new regime.
+    records = {d.metadata["parent_id"] for d in sources if d.metadata["chunk_id"] in cited}
     names = names_in(question)
     reply = checker.invoke(PROMPT.invoke({
         "names": f"EVERYDAY NAMES\n{names}\n\n" if names else "",
         "sources": "\n\n".join(d.page_content for d in sources
-                               if d.metadata["chunk_id"] in cited),
+                               if d.metadata["parent_id"] in records),
         "question": question,
         "statements": "\n".join(f"{n}. {claim.text}" for n, claim in enumerate(claims, 1)),
     }))
