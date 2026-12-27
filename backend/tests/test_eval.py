@@ -13,7 +13,7 @@ import pytest  # noqa: E402
 
 from build_golden import check_questions, kept_questions  # noqa: E402
 from run_eval import score, squash  # noqa: E402
-from search import check_index_matches, keyword_retriever, tokenize  # noqa: E402
+from search import check_index_matches, hybrid_retriever, keyword_retriever, tokenize  # noqa: E402
 from section_zero.rag.retrieval.documents import to_document  # noqa: E402
 
 
@@ -69,6 +69,28 @@ def test_keyword_search_ranks_the_matching_document_first():
 def test_keyword_search_returns_at_most_k():
     docs = [doc(f"a:{i}", f"act:{i}", "capital gains asset") for i in range(10)]
     assert len(keyword_retriever(docs, k=3).invoke("capital gains")) == 3
+
+
+def test_hybrid_trusts_meaning_over_keywords_when_they_disagree(monkeypatch):
+    import search
+    from langchain_core.runnables import RunnableLambda
+
+    by_words = doc("a:1", "act:1", "gift voucher from an employer")
+    by_meaning = doc("a:2", "act:2", "sum received without consideration")
+
+    class Store:
+        def as_retriever(self, **_kw):
+            return RunnableLambda(lambda _q: [by_meaning])
+
+    monkeypatch.setattr(
+        search, "keyword_retriever", lambda *_a, **_kw: RunnableLambda(lambda _q: [by_words])
+    )
+
+    def top(**kw):
+        return hybrid_retriever([], Store(), **kw).invoke("gift")[0].metadata["chunk_id"]
+
+    assert top() == "a:2"
+    assert top(keyword_weight=0.9) == "a:1"
 
 
 # ------------------------------------------------------------------ scoring

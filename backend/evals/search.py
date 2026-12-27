@@ -19,6 +19,9 @@ RRF_C = 60
 # Each half of the hybrid is asked for more than k: a chunk both searches rank
 # 15th beats one only keyword search ranks 3rd, but only if both lists reach it.
 HYBRID_DEPTH = 30
+# Taxpayers rarely use the Act's words, so an equal say lets poor keyword
+# results push good ones down. Chosen on the training questions.
+KEYWORD_WEIGHT = 0.1
 
 
 def tokenize(text: str) -> list[str]:
@@ -49,7 +52,7 @@ def hybrid_retriever(
     store,
     k: int = 10,
     *,
-    weights: tuple[float, float] = (0.5, 0.5),
+    keyword_weight: float = KEYWORD_WEIGHT,
 ) -> BaseRetriever:
     """Word matching and meaning search merged by rank fusion. Each is asked for
     HYBRID_DEPTH results, not k, so a chunk both rank modestly can still beat one
@@ -61,7 +64,7 @@ def hybrid_retriever(
             keyword_retriever(documents, k=max(HYBRID_DEPTH, k)),
             vector_retriever(store, k=max(HYBRID_DEPTH, k)),
         ],
-        weights=list(weights),
+        weights=[keyword_weight, 1 - keyword_weight],
         c=RRF_C,
         id_key="chunk_id",
     )
