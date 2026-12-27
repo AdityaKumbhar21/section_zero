@@ -5,7 +5,11 @@ from __future__ import annotations
 from typing import Sequence
 
 from langchain_core.documents import Document
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.prompt_values import ChatPromptValue, PromptValue
 from langchain_core.prompts import ChatPromptTemplate
+
+from section_zero.schemas.answer import DIRECT_ANSWER_FAILED, Draft, Removed
 
 SYSTEM = """\
 You explain Indian income-tax law in plain language, using only the numbered sources \
@@ -43,3 +47,22 @@ PROMPT = ChatPromptTemplate.from_messages([
 def number_sources(documents: Sequence[Document]) -> str:
     """The chunks as "[1] breadcrumb and text", in the order search ranked them."""
     return "\n\n".join(f"[{n}] {d.page_content}" for n, d in enumerate(documents, 1))
+
+
+RETRY = """\
+Your answer was checked against the sources and was not shown, because of this:
+
+{problems}
+
+Read the sources again and write the whole answer again, under the same rules. Correct \
+what the sources show to be wrong. If the problem was only a quote, copy it again word \
+for word. If the sources do not state the rule, use "not_covered"."""
+
+
+def retry_prompt(prompt: PromptValue, draft: Draft, failed: Sequence[Removed]) -> PromptValue:
+    """The same conversation, plus the failed answer and what was wrong with it."""
+    problems = "\n".join(f"- {r.text}\n  Problem: {r.reason}" for r in failed
+                         if r.reason != DIRECT_ANSWER_FAILED)
+    return ChatPromptValue(messages=[
+        *prompt.to_messages(), AIMessage(draft.model_dump_json()),
+        HumanMessage(RETRY.format(problems=problems))])

@@ -30,6 +30,9 @@ def main() -> int:
         print(f"\n- {claim.text}")
         for c in claim.citations:
             print(f'    {c.label}: "{" ".join(c.quote.split())}"')
+    if answer.first_try:
+        print(f"\nFirst answer failed a check and was rewritten: {answer.first_try[0].text}\n"
+              f"    why: {answer.first_try[0].reason}")
     if answer.removed:
         print(f"\n{len(answer.removed)} statement(s) left out:")
         for r in answer.removed:

@@ -59,5 +59,7 @@ class Answer(BaseModel):
     status: Status | Literal["unverified"]
     claims: list[Claim] = []
     removed: list[Removed] = []
+    # Set only when a first answer failed its checks and a second was written.
+    first_try: list[Removed] = []
     message: str = ""
     model: str = ""

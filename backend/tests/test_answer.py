@@ -181,3 +181,54 @@ def test_the_model_sees_only_the_sources_that_fit():
 def test_a_badly_formed_reply_is_an_error_not_a_refusal():
     with pytest.raises(RuntimeError, match="bad json"):
         pipeline(None).answer("Repairs?")
+
+
+def retrying(*drafts, judged=()):
+    """A pipeline whose writer and checker give these replies in turn, and what they saw."""
+    prompts, replies, judgements = [], iter(drafts), iter(judged)
+
+    def write(prompt):
+        prompts.append(prompt)
+        return {"parsed": next(replies), "parsing_error": "bad json"}
+
+    p = pipeline(None)
+    p.writer = RunnableLambda(write)
+    p.checker = RunnableLambda(lambda _p: {"parsed": next(judgements, verdicts("supported"))})
+    return p, prompts
+
+
+GOOD, FAKE = draft((1, "a sum equal to 30%")), draft((1, "one hundred per cent of rent"))
+
+
+def test_a_failed_answer_is_rewritten_once_and_checked_again():
+    p, prompts = retrying(two_claims(), GOOD, judged=[verdicts("contradicted", "supported")])
+    answer = p.answer("Repairs?")
+    assert answer.status == "answered" and [c.text for c in answer.claims] == ["Thirty per cent."]
+    assert answer.removed == [] and len(answer.first_try) == 2
+    first, second = (x.to_messages() for x in prompts)
+    assert second[:2] == first and len(second) == 4
+    # Told what was wrong with the main statement, not that the sound one was held back.
+    assert "contradicted: because" in second[3].content
+    assert "No bills needed." not in second[3].content
+
+
+@pytest.mark.parametrize("second", [
+    FAKE, draft(status="not_covered"), draft(status="advice"), Draft(status="answered", claims=[])])
+def test_a_second_failure_is_withheld_and_never_retried(second):
+    p, prompts = retrying(FAKE, second, GOOD)
+    answer = p.answer("Repairs?")
+    assert answer.status == "unverified" and answer.claims == [] and len(prompts) == 2
+
+
+@pytest.mark.parametrize("first,judged", [
+    (GOOD, []), (draft(status="not_covered"), []), (draft(status="advice"), []),
+    (two_claims(), [verdicts("supported", "unsupported")])])
+def test_no_rewrite_when_the_main_statement_stands_or_the_model_declined(first, judged):
+    p, prompts = retrying(first, judged=judged)
+    assert p.answer("Repairs?").first_try == [] and len(prompts) == 1
+
+
+def test_an_outage_during_the_rewrite_is_an_error():
+    p, _ = retrying(FAKE, None)
+    with pytest.raises(RuntimeError, match="bad json"):
+        p.answer("Repairs?")
