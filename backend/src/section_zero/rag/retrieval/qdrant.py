@@ -9,6 +9,7 @@ from __future__ import annotations
 from langchain_core.embeddings import Embeddings
 
 from section_zero.core.config import Settings
+from section_zero.rag.retrieval.documents import uuid_key
 
 # Fields worth an index, so a filtered search does not scan every point.
 INDEXED_FIELDS = (
@@ -68,6 +69,25 @@ def ensure_collection(client, settings: Settings, *, recreate: bool = False) -> 
             field_schema=models.PayloadSchemaType.KEYWORD,
         )
     return True
+
+
+def refresh_metadata(client, name: str, documents) -> int:
+    """Rewrite stored metadata that differs from the chunks file, leaving the
+    vectors alone. index() skips chunks whose text is unchanged, so an edited
+    footnote would otherwise stay stale. Returns how many were rewritten."""
+    wanted = {uuid_key(d): d.metadata for d in documents}
+    stale, offset = [], None
+    while True:
+        points, offset = client.scroll(name, limit=500, offset=offset, with_payload=True)
+        for point in points:
+            metadata = wanted.get(str(point.id))
+            if metadata is not None and point.payload.get("metadata") != metadata:
+                stale.append((point.id, {**point.payload, "metadata": metadata}))
+        if offset is None:
+            break
+    for point_id, payload in stale:
+        client.overwrite_payload(name, payload=payload, points=[point_id])
+    return len(stale)
 
 
 def build_store(client, settings: Settings, embeddings: Embeddings):

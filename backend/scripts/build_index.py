@@ -104,6 +104,25 @@ def by_record(documents, target: int):
     return slices
 
 
+def write_slice(part, records, store, *, batch_size: int, force: bool = False) -> dict:
+    """Embed and write what is new in one slice, then delete what its records
+    no longer contain. Returns LangChain's counts."""
+    from langchain_core.indexing import index
+
+    return index(
+        part,
+        records,
+        store,
+        batch_size=batch_size,
+        # Not "incremental": that cleans up after every batch, deleting (and
+        # then re-embedding) the later chunks of any record longer than one.
+        cleanup="scoped_full",
+        source_id_key="parent_id",
+        key_encoder=uuid_key,
+        force_update=force,
+    )
+
+
 def human(seconds: float) -> str:
     """Seconds as "45s" or "2.3m", for progress lines."""
     return f"{seconds:.0f}s" if seconds < 90 else f"{seconds / 60:.1f}m"
@@ -149,7 +168,6 @@ def main(argv=None) -> int:
         return 0
 
     from langchain_classic.indexes import SQLRecordManager
-    from langchain_core.indexing import index
 
     client = qdrant.build_client(settings)
 
@@ -185,17 +203,8 @@ def main(argv=None) -> int:
     totals = {"num_added": 0, "num_updated": 0, "num_skipped": 0, "num_deleted": 0}
     slices = by_record(documents, settings.batch_texts * 4)
     for i, part in enumerate(slices, 1):
-        result = index(
-            part,
-            records,
-            store,
-            batch_size=settings.batch_texts,
-            # Incremental cleanup removes a record's stale chunks when it is
-            # re-chunked. Slices end on record boundaries so that is safe.
-            cleanup="incremental",
-            source_id_key="parent_id",
-            key_encoder=uuid_key,
-            force_update=args.force,
+        result = write_slice(
+            part, records, store, batch_size=settings.batch_texts, force=args.force
         )
         for key in totals:
             totals[key] += result[key]
@@ -215,6 +224,8 @@ def main(argv=None) -> int:
         f"indexed: added {totals['num_added']}  updated {totals['num_updated']}  "
         f"skipped {totals['num_skipped']}  deleted {totals['num_deleted']}"
     )
+    refreshed = qdrant.refresh_metadata(client, settings.collection, documents)
+    print(f"metadata refreshed without re-embedding: {refreshed}")
     count = client.count(settings.collection, exact=True).count
     print(f"points in {settings.collection}: {count} (expected {len(documents)})")
     print(f"done in {human(elapsed)}")

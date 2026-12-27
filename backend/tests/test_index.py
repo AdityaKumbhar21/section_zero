@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from langchain_core.embeddings import Embeddings
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -266,8 +267,8 @@ def test_recreate_drops_the_old_collection_first():
 # --------------------------------------------------------- slicing work
 
 def test_slices_never_split_a_record():
-    """Incremental cleanup deletes a record's stale chunks, so a split slice
-    could delete chunks the same run just wrote."""
+    """Cleanup deletes a record's stale chunks, so a split slice could delete
+    chunks the same run just wrote."""
     from build_index import by_record
 
     docs = [to_document(chunk(f"r{r}:{i}", parent_id=f"r{r}")) for r in range(6) for i in range(5)]
@@ -281,3 +282,79 @@ def test_slices_never_split_a_record():
         holders = {i for i, part in enumerate(slices)
                    if any(d.metadata["parent_id"] == parent for d in part)}
         assert len(holders) == 1, f"{parent} was split across slices"
+
+
+# ------------------------------------------- the whole path, without a key
+
+class CountingEmbeddings(Embeddings):
+    """Free stand-in for Gemini that counts the texts it is asked to embed."""
+
+    def __init__(self):
+        self.texts = 0
+
+    def embed_documents(self, texts):
+        self.texts += len(texts)
+        return [[float(len(t)), 1.0, 0.5] for t in texts]
+
+    def embed_query(self, text):
+        return [float(len(text)), 1.0, 0.5]
+
+
+@pytest.fixture
+def local_index():
+    """A real Qdrant in memory, real index notes, and a fake embedder."""
+    from langchain_classic.indexes import SQLRecordManager
+    from qdrant_client import QdrantClient
+
+    conf = settings(embedding_dimensions=3)
+    client = QdrantClient(":memory:")
+    qdrant.ensure_collection(client, conf)
+    embeddings = CountingEmbeddings()
+    store = qdrant.build_store(client, conf, embeddings)
+    embeddings.texts = 0  # opening the store embeds one text to check the size
+    records = SQLRecordManager("test", db_url="sqlite:///:memory:")
+    records.create_schema()
+    return client, conf.collection, store, records, embeddings
+
+
+def long_record(n=10, **extra):
+    return [to_document(chunk(f"act_2025:1:{i}", embed_text=f"text {i}", **extra)) for i in range(n)]
+
+
+def test_rerunning_an_unchanged_record_embeds_nothing(local_index):
+    """A record longer than one batch used to be deleted and paid for again."""
+    from build_index import write_slice
+
+    client, name, store, records, embeddings = local_index
+    write_slice(long_record(), records, store, batch_size=3)
+    assert embeddings.texts == 10
+    again = write_slice(long_record(), records, store, batch_size=3)
+    assert embeddings.texts == 10
+    assert (again["num_skipped"], again["num_deleted"]) == (10, 0)
+
+
+def test_editing_one_chunk_embeds_one_and_drops_the_old_one(local_index):
+    from build_index import write_slice
+
+    client, name, store, records, embeddings = local_index
+    docs = long_record()
+    write_slice(docs, records, store, batch_size=3)
+    docs[7] = to_document(chunk("act_2025:1:7", embed_text="text 7 edited"))
+    result = write_slice(docs, records, store, batch_size=3)
+    assert embeddings.texts == 11
+    assert (result["num_added"], result["num_deleted"]) == (1, 1)
+    assert client.count(name).count == 10
+
+
+def test_changed_metadata_is_refreshed_without_embedding(local_index):
+    from build_index import write_slice
+
+    client, name, store, records, embeddings = local_index
+    write_slice(long_record(), records, store, batch_size=3)
+    changed = long_record(footnotes="a corrected footnote")
+    assert qdrant.refresh_metadata(client, name, changed) == 10
+    assert qdrant.refresh_metadata(client, name, changed) == 0
+    assert embeddings.texts == 10
+    points, _ = client.scroll(name, limit=10, with_vectors=True)
+    assert all(p.payload["metadata"]["footnotes"] == "a corrected footnote" for p in points)
+    assert all(p.payload["page_content"] and p.vector for p in points)
