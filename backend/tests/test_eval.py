@@ -13,8 +13,14 @@ import pytest  # noqa: E402
 
 from build_golden import check_questions, kept_questions  # noqa: E402
 from run_eval import score, squash  # noqa: E402
-from search import check_index_matches, hybrid_retriever, keyword_retriever, tokenize  # noqa: E402
+from section_zero.rag.retrieval import search  # noqa: E402
 from section_zero.rag.retrieval.documents import to_document  # noqa: E402
+from section_zero.rag.retrieval.search import (  # noqa: E402
+    check_index_matches,
+    hybrid_retriever,
+    keyword_retriever,
+    tokenize,
+)
 
 
 def doc(chunk_id, parent, text):
@@ -72,7 +78,6 @@ def test_keyword_search_returns_at_most_k():
 
 
 def test_hybrid_trusts_meaning_over_keywords_when_they_disagree(monkeypatch):
-    import search
     from langchain_core.runnables import RunnableLambda
 
     by_words = doc("a:1", "act:1", "gift voucher from an employer")
@@ -115,6 +120,28 @@ def test_a_hit_counts_only_when_the_answer_text_came_back():
     assert result["rates"]["record@1"] == 1.0
     assert result["rates"]["answer@1"] == 0.5
     assert len(result["misses"]) == 1
+
+
+def test_a_two_place_answer_counts_only_when_both_pieces_came_back():
+    first = doc("a:1", "act:1", "exempt to such extent as may be prescribed")
+    other = doc("a:2", "act:2", "advance tax")
+    second = doc("r:1", "rules:1", "fifty per cent of salary")
+    q = question("hra", "act:1", "exempt to such extent") | {
+        "also_needs": {"expect_record": "rules:1", "answer_contains": "fifty per cent"}
+    }
+
+    class Returns:
+        def __init__(self, *found):
+            self.found = list(found)
+
+        def invoke(self, _q):
+            return self.found
+
+    both = score([], Returns(first, other, second), [q])["rates"]
+    assert (both["answer@1"], both["answer@3"]) == (0.0, 1.0)
+    assert (both["record@1"], both["record@3"]) == (0.0, 1.0)
+    assert score([], Returns(first, other), [q])["rates"]["answer@10"] == 0.0
+    assert score([], Returns(first), [q], places=1)["questions"] == 0
 
 
 def test_refusal_questions_are_not_scored():
@@ -196,6 +223,13 @@ def test_an_answer_that_two_records_contain_is_reported():
     twin = {**RECORDS[0], "number": "20"}
     problems = check_questions([taxpayer("act_2025:19", "75000")], [*RECORDS, twin])
     assert "also in act_2025:20" in problems[0]
+
+
+def test_the_second_piece_of_an_answer_is_checked_too():
+    q = taxpayer("act_2025:19", "75000") | {
+        "also_needs": {"expect_record": "act_2025:schedule-III", "answer_contains": "not there"}
+    }
+    assert "not in act_2025:schedule-III" in check_questions([q], RECORDS)[0]
 
 
 def test_a_repeated_id_is_reported():

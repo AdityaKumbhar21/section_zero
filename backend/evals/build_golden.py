@@ -15,6 +15,8 @@ What each question carries:
     question         what gets asked
     expect_record    the record that answers it, e.g. "act_2025:2"
     answer_contains  a verbatim snippet that a correct chunk must contain
+    also_needs       for an answer split across two places: the second record
+                     and snippet; both must be retrieved to count
     expect_refusal   true when the right behaviour is to say the sources do
                      not cover it
 
@@ -34,7 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_eval import squash  # noqa: E402
+from run_eval import pieces, squash  # noqa: E402
 from section_zero.rag.chunking.headers import parent_id  # noqa: E402
 from section_zero.rag.ingestion.parse_tables import parse_table  # noqa: E402
 
@@ -188,14 +190,15 @@ def check_questions(questions: list[dict], records: list[dict]) -> list[str]:
     for question in questions:
         if question["expect_refusal"]:
             continue
-        name, want = question["id"], squash(question["answer_contains"])
-        home = question["expect_record"]
-        if not want or want not in texts.get(home, ""):
-            problems.append(f"{name}: answer text is not in {home}")
-        elif question["wording"] == "taxpayer":
-            others = [k for k, text in texts.items() if k != home and want in text]
-            if others:
-                problems.append(f"{name}: answer text is also in {', '.join(others[:3])}")
+        for piece in pieces(question):
+            name, want = question["id"], squash(piece["answer_contains"])
+            home = piece["expect_record"]
+            if not want or want not in texts.get(home, ""):
+                problems.append(f"{name}: answer text is not in {home}")
+            elif question["wording"] == "taxpayer":
+                others = [k for k, text in texts.items() if k != home and want in text]
+                if others:
+                    problems.append(f"{name}: answer text is also in {', '.join(others[:3])}")
     return problems
 
 

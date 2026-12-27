@@ -3,10 +3,10 @@
     uv run python evals/run_eval.py data/chunks/chunks.jsonl
     uv run python evals/run_eval.py data/chunks/chunks.jsonl --search keyword vector hybrid
     uv run python evals/run_eval.py data/chunks/arm*.jsonl --category definition table_row
-    uv run python evals/run_eval.py data/chunks/chunks.jsonl --wording taxpayer
+    uv run python evals/run_eval.py data/chunks/chunks.jsonl --wording taxpayer --places 1
 
 The questions and the scoring are identical whichever search is used; only the
-retriever changes (see search.py). That is what makes the numbers comparable.
+retriever changes (see rag/retrieval/search.py). That is what makes the numbers comparable.
 
 Two things are measured:
 
@@ -34,13 +34,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from search import (  # noqa: E402
+from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
+from section_zero.rag.retrieval.search import (  # noqa: E402
     check_index_matches,
     hybrid_retriever,
     keyword_retriever,
     vector_retriever,
 )
-from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
 
 KS = (1, 3, 5, 10)
 
@@ -50,14 +50,29 @@ def squash(text: str) -> str:
     return re.sub(r"[\s—]+", " ", text).strip().lower()
 
 
-def score(documents, retriever, questions, split=None, categories=None, wording=None) -> dict:
-    """Run every question through one retriever and count the hits."""
+def pieces(question: dict) -> list[dict]:
+    """The provisions a full answer needs: one, or two for `also_needs`."""
+    extra = question.get("also_needs")
+    return [question, extra] if extra else [question]
+
+
+def rank_of_last(ranks: list[int | None]) -> int | None:
+    """The rank by which every piece has appeared, or None if one never does."""
+    return None if None in ranks else max(ranks)
+
+
+def score(
+    documents, retriever, questions, split=None, categories=None, wording=None, places=None
+) -> dict:
+    """Run every question through one retriever and count the hits. A question
+    with two pieces is a hit only once both have come back."""
     asked = [
         q for q in questions
         if not q["expect_refusal"]
         and (split is None or q["split"] == split)
         and (categories is None or q["category"] in categories)
         and (wording is None or q.get("wording", "source") == wording)
+        and (places is None or len(pieces(q)) == places)
     ]
     hits = {f"record@{k}": 0 for k in KS} | {f"answer@{k}": 0 for k in KS}
     reciprocal = 0.0
@@ -65,21 +80,24 @@ def score(documents, retriever, questions, split=None, categories=None, wording=
 
     for question in asked:
         found = retriever.invoke(question["question"])[: max(KS)]
-        want_record = question["expect_record"]
-        want_text = squash(question["answer_contains"])
-
-        rank_record = next(
-            (i + 1 for i, d in enumerate(found) if d.metadata.get("parent_id") == want_record),
-            None,
-        )
-        rank_answer = next(
-            (
-                i + 1
-                for i, d in enumerate(found)
-                if want_text and want_text in squash(str(d.metadata.get("text") or ""))
-            ),
-            None,
-        )
+        record_ranks, answer_ranks = [], []
+        for piece in pieces(question):
+            want_record = piece["expect_record"]
+            want_text = squash(piece["answer_contains"])
+            record_ranks.append(next(
+                (i + 1 for i, d in enumerate(found) if d.metadata.get("parent_id") == want_record),
+                None,
+            ))
+            answer_ranks.append(next(
+                (
+                    i + 1
+                    for i, d in enumerate(found)
+                    if want_text and want_text in squash(str(d.metadata.get("text") or ""))
+                ),
+                None,
+            ))
+        rank_record = rank_of_last(record_ranks)
+        rank_answer = rank_of_last(answer_ranks)
         for k in KS:
             if rank_record and rank_record <= k:
                 hits[f"record@{k}"] += 1
@@ -159,6 +177,8 @@ def main(argv=None) -> int:
     ap.add_argument("--category", nargs="*", default=None)
     ap.add_argument("--wording", choices=("source", "taxpayer"), default=None,
                     help="source: the Act's own words; taxpayer: everyday words")
+    ap.add_argument("--places", type=int, choices=(1, 2), default=None,
+                    help="1: the answer is in one chunk; 2: it needs two")
     ap.add_argument("--show-misses", type=int, default=0)
     args = ap.parse_args(argv)
 
@@ -171,7 +191,7 @@ def main(argv=None) -> int:
     for path in args.chunks:
         documents = load_documents(path)
         for name, retriever in build_retrievers(args.search, documents, args):
-            result = score(documents, retriever, questions, args.split, args.category, args.wording)
+            result = score(documents, retriever, questions, args.split, args.category, args.wording, args.places)
             result["file"] = path.name
             result["search"] = name
             rows.append(result)
