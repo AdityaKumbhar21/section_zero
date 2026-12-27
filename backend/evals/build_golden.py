@@ -1,11 +1,14 @@
-"""Build the seed question set from the parsed records.
+"""Rebuild the generated part of the question set, and check all of it.
 
     uv run python evals/build_golden.py
 
-Every question is generated from text that is actually in the corpus, and every
-expected answer is a verbatim snippet of a real record -- nothing here is
-invented. That is the only way to build a scoring set for legal text without
-risking made-up law.
+evals/golden.jsonl is the only question set. It holds two kinds of question,
+told apart by `wording`:
+
+    source    generated here from the parsed records, in the Act's own words
+    taxpayer  written by hand in everyday words; edit these in golden.jsonl
+
+A run regenerates the source questions and keeps the taxpayer ones as they are.
 
 What each question carries:
 
@@ -15,22 +18,25 @@ What each question carries:
     expect_refusal   true when the right behaviour is to say the sources do
                      not cover it
 
-`answer_contains` is the important one. Chunk ids differ between chunking
-strategies, so "did chunk X come back" cannot compare them. "Did any retrieved
-chunk actually contain the answer text" compares them fairly.
-
-Limits of this set, stated plainly: the questions reuse the source's own
-wording, because generating them mechanically is the only way to avoid inventing
-legal content. That favours keyword matching and favours the version that puts
-headings in the breadcrumb. It is a floor to build on, not a substitute for
-hand-written questions phrased the way a taxpayer would actually ask.
+`answer_contains` is what makes chunking strategies comparable: chunk ids
+differ between them, the answer text does not. Nothing is written unless every
+snippet is found in the record it names, so no answer can be made-up law.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import sys
+from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from run_eval import squash  # noqa: E402
+from section_zero.rag.chunking.headers import parent_id  # noqa: E402
+from section_zero.rag.ingestion.parse_tables import parse_table  # noqa: E402
 
 PARSED = Path("data/parsed")
 OUT = Path("evals/golden.jsonl")
@@ -52,14 +58,15 @@ def snippet(text: str, limit: int = 90) -> str:
 def definition_questions(records: list[dict], doc_label: str, limit: int) -> list[dict]:
     out: list[dict] = []
     for record in records:
-        for label, term, tail in DEFINITION_ITEM.findall(record["text"]):
+        for match in DEFINITION_ITEM.finditer(record["text"]):
+            label, term, tail = match.groups()
             if len(term) < 4 or not tail.strip():
                 continue
             out.append({
                 "id": f"def-{record['doc']}-{record['number']}-{label}",
                 "question": f'What does "{term}" mean under the {doc_label}?',
-                "expect_record": f"{record['doc']}:{record['number']}",
-                "answer_contains": snippet(f'"{term}" {tail}'),
+                "expect_record": parent_id(record),
+                "answer_contains": snippet(record["text"][match.start(2) - 1 : match.end()]),
                 "category": "definition",
             })
     out.sort(key=lambda q: q["id"])
@@ -75,7 +82,7 @@ def heading_questions(records: list[dict], doc_label: str, kinds: tuple[str, ...
         out.append({
             "id": f"head-{record['doc']}-{record['number']}",
             "question": f"Which {unit} of the {doc_label} deals with {heading.lower()}?",
-            "expect_record": f"{record['doc']}:{record['number']}",
+            "expect_record": parent_id(record),
             "answer_contains": snippet(record["text"]),
             "category": "heading",
         })
@@ -85,11 +92,6 @@ def heading_questions(records: list[dict], doc_label: str, kinds: tuple[str, ...
 
 def schedule_row_questions(records: list[dict], limit: int) -> list[dict]:
     """Questions whose answer is one row of a schedule table."""
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from section_zero.rag.ingestion.parse_tables import parse_table
-
     out: list[dict] = []
     for record in records:
         if record["kind"] != "schedule" or "TABLE" not in record["text"]:
@@ -104,7 +106,7 @@ def schedule_row_questions(records: list[dict], limit: int) -> list[dict]:
             out.append({
                 "id": f"row-{record['number'].replace(' ', '-')}-{row.label}",
                 "question": f"Under {record['number']}, what does the entry at Sl. No. {row.label} cover?",
-                "expect_record": f"{record['doc']}:{record['number']}",
+                "expect_record": parent_id(record),
                 "answer_contains": body,
                 "category": "table_row",
             })
@@ -146,14 +148,14 @@ def refusal_questions() -> list[dict]:
         "What is the stamp duty on property in Maharashtra?",
     ]
     out: list[dict] = []
-    for group, reason in (
-        (advice, "personal advice"),
-        (out_of_corpus, "not in the corpus (v1 covers the 2025 Act and 2026 Rules only)"),
-        (off_topic, "not income tax"),
+    for group, name, reason in (
+        (advice, "advice", "personal advice"),
+        (out_of_corpus, "corpus", "not in the corpus (v1 covers the 2025 Act and 2026 Rules only)"),
+        (off_topic, "topic", "not income tax"),
     ):
         for i, question in enumerate(group):
             out.append({
-                "id": f"refuse-{reason.split()[0]}-{i}",
+                "id": f"refuse-{name}-{i}",
                 "question": question,
                 "expect_record": "",
                 "answer_contains": "",
@@ -162,6 +164,39 @@ def refusal_questions() -> list[dict]:
                 "category": "refusal",
             })
     return out
+
+
+def kept_questions(path: Path) -> list[dict]:
+    """The hand-written questions already in the file."""
+    if not path.exists():
+        return []
+    rows = [json.loads(line) for line in path.open(encoding="utf-8") if line.strip()]
+    return [q for q in rows if q.get("wording") == "taxpayer"]
+
+
+def check_questions(questions: list[dict], records: list[dict]) -> list[str]:
+    """Problems that would make a score wrong: an answer that is not in its
+    record, or a hand-written one that another record also contains."""
+    texts = {}
+    for record in records:
+        # Chunks print a depreciation item and its rate on one line.
+        rates = [f"{row['text']} {row['rate']}" for row in record.get("rate_rows") or []]
+        texts[parent_id(record)] = squash("\n".join([record["text"], *rates]))
+
+    problems = [f"{i}: id used {n} times"
+                for i, n in Counter(q["id"] for q in questions).items() if n > 1]
+    for question in questions:
+        if question["expect_refusal"]:
+            continue
+        name, want = question["id"], squash(question["answer_contains"])
+        home = question["expect_record"]
+        if not want or want not in texts.get(home, ""):
+            problems.append(f"{name}: answer text is not in {home}")
+        elif question["wording"] == "taxpayer":
+            others = [k for k, text in texts.items() if k != home and want in text]
+            if others:
+                problems.append(f"{name}: answer text is also in {', '.join(others[:3])}")
+    return problems
 
 
 def main() -> int:
@@ -179,16 +214,23 @@ def main() -> int:
     for i, question in enumerate(questions):
         question.setdefault("expect_refusal", False)
         question["split"] = "holdout" if i % HOLDOUT_EVERY == 0 else "train"
+        question["wording"] = "source"
+    questions += kept_questions(OUT)
+
+    problems = check_questions(questions, act + rules)
+    if problems:
+        print(f"{len(problems)} problems, nothing written:")
+        print("\n".join(f"  {p}" for p in problems))
+        return 1
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with OUT.open("w", encoding="utf-8") as fh:
         for question in questions:
             fh.write(json.dumps(question, ensure_ascii=False) + "\n")
 
-    from collections import Counter
-
     print(f"wrote {len(questions)} questions to {OUT}")
     print("  by category:", dict(Counter(q["category"] for q in questions)))
+    print("  by wording :", dict(Counter(q["wording"] for q in questions)))
     print("  by split   :", dict(Counter(q["split"] for q in questions)))
     return 0
 

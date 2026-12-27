@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest  # noqa: E402
 
+from build_golden import check_questions, kept_questions  # noqa: E402
 from run_eval import score, squash  # noqa: E402
 from search import check_index_matches, keyword_retriever, tokenize  # noqa: E402
 from section_zero.rag.retrieval.documents import to_document  # noqa: E402
@@ -145,3 +146,57 @@ def test_scoring_a_file_the_index_was_not_built_from_is_refused():
 def test_a_matching_collection_passes():
     docs = [doc(f"a:{i}", f"act:{i}", "x") for i in range(100)]
     check_index_matches(StubStore(100), docs, "c")
+
+
+# ------------------------------------------------------- the question set
+
+RECORDS = [
+    {"doc": "act_2025", "kind": "section", "number": "19", "text": "Standard deduction.\n75000"},
+    {"doc": "act_2025", "kind": "schedule", "number": "Schedule III", "text": "Any allowance."},
+]
+
+
+def taxpayer(record, answer, id="t-1"):
+    return question("q", record, answer) | {"id": id, "wording": "taxpayer"}
+
+
+def test_an_answer_found_in_its_record_passes():
+    assert check_questions([taxpayer("act_2025:19", "deduction. 75000")], RECORDS) == []
+    assert check_questions([taxpayer("act_2025:schedule-III", "any allowance")], RECORDS) == []
+
+
+def test_an_answer_that_is_not_in_its_record_is_reported():
+    problems = check_questions([taxpayer("act_2025:19", "90000")], RECORDS)
+    assert "not in act_2025:19" in problems[0]
+
+
+def test_an_answer_that_two_records_contain_is_reported():
+    twin = {**RECORDS[0], "number": "20"}
+    problems = check_questions([taxpayer("act_2025:19", "75000")], [*RECORDS, twin])
+    assert "also in act_2025:20" in problems[0]
+
+
+def test_a_repeated_id_is_reported():
+    rows = [taxpayer("act_2025:19", "75000")] * 2
+    assert "used 2 times" in check_questions(rows, RECORDS)[0]
+
+
+def test_a_rebuild_keeps_only_the_hand_written_questions(tmp_path):
+    path = tmp_path / "golden.jsonl"
+    rows = [taxpayer("act_2025:19", "75000"), {"id": "s-1", "wording": "source"}]
+    path.write_text("\n".join(json.dumps(r) for r in rows))
+    assert [q["id"] for q in kept_questions(path)] == ["t-1"]
+
+
+def test_wording_filters_what_is_scored():
+    docs = [doc("a:1", "act:1", "capital gains")]
+    rows = [question("gains", "act:1", "capital"),
+            question("gains", "act:1", "capital") | {"wording": "taxpayer"}]
+    retriever = keyword_retriever(docs, k=10)
+    assert score(docs, retriever, rows)["questions"] == 2
+    assert score(docs, retriever, rows, wording="taxpayer")["questions"] == 1
+    assert score(docs, retriever, rows, wording="source")["questions"] == 1
+
+
+def test_a_long_dash_does_not_hide_an_answer():
+    assert squash("Laptops — 40") == squash("Laptops\n40")

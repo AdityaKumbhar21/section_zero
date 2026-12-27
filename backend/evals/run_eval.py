@@ -3,6 +3,7 @@
     uv run python evals/run_eval.py data/chunks/chunks.jsonl
     uv run python evals/run_eval.py data/chunks/chunks.jsonl --search keyword vector hybrid
     uv run python evals/run_eval.py data/chunks/arm*.jsonl --category definition table_row
+    uv run python evals/run_eval.py data/chunks/chunks.jsonl --wording taxpayer
 
 The questions and the scoring are identical whichever search is used; only the
 retriever changes (see search.py). That is what makes the numbers comparable.
@@ -45,16 +46,18 @@ KS = (1, 3, 5, 10)
 
 
 def squash(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().lower()
+    """Ignore case, line breaks and long dashes, which vary between chunkers."""
+    return re.sub(r"[\s—]+", " ", text).strip().lower()
 
 
-def score(documents, retriever, questions, split=None, categories=None) -> dict:
+def score(documents, retriever, questions, split=None, categories=None, wording=None) -> dict:
     """Run every question through one retriever and count the hits."""
     asked = [
         q for q in questions
         if not q["expect_refusal"]
         and (split is None or q["split"] == split)
         and (categories is None or q["category"] in categories)
+        and (wording is None or q.get("wording", "source") == wording)
     ]
     hits = {f"record@{k}": 0 for k in KS} | {f"answer@{k}": 0 for k in KS}
     reciprocal = 0.0
@@ -154,6 +157,8 @@ def main(argv=None) -> int:
     ap.add_argument("--qdrant-url", default=None)
     ap.add_argument("--split", choices=("train", "holdout"), default=None)
     ap.add_argument("--category", nargs="*", default=None)
+    ap.add_argument("--wording", choices=("source", "taxpayer"), default=None,
+                    help="source: the Act's own words; taxpayer: everyday words")
     ap.add_argument("--show-misses", type=int, default=0)
     args = ap.parse_args(argv)
 
@@ -166,7 +171,7 @@ def main(argv=None) -> int:
     for path in args.chunks:
         documents = load_documents(path)
         for name, retriever in build_retrievers(args.search, documents, args):
-            result = score(documents, retriever, questions, args.split, args.category)
+            result = score(documents, retriever, questions, args.split, args.category, args.wording)
             result["file"] = path.name
             result["search"] = name
             rows.append(result)
