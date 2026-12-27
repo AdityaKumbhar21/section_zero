@@ -42,6 +42,7 @@ from section_zero.rag.retrieval.search import (  # noqa: E402
     hybrid_retriever,
     keyword_retriever,
     vector_retriever,
+    within_budget,
 )
 
 KS = (1, 3, 5, 10)
@@ -59,17 +60,6 @@ def pieces(question: dict) -> list[dict]:
     """The provisions a full answer needs: one, or two for `also_needs`."""
     extra = question.get("also_needs")
     return [question, extra] if extra else [question]
-
-
-def within_budget(documents, budget: int) -> list:
-    """The results, in order, that fit in this many tokens."""
-    kept, used = [], 0
-    for document in documents:
-        used += int(document.metadata.get("n_tokens") or 0)
-        if used > budget:
-            break
-        kept.append(document)
-    return kept
 
 
 def rank_of_last(ranks: list[int | None]) -> int | None:

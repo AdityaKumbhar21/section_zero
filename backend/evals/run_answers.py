@@ -1,0 +1,144 @@
+#!/usr/bin/env python
+"""Score written answers on a fixed set of training questions.
+
+    uv run python evals/run_answers.py            # about 30 questions
+    uv run python evals/run_answers.py --show     # also print every answer
+
+Answers are saved in data/answers/, so a stopped run continues where it was.
+Changing the model, the prompt or the amount of text starts a new file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "evals")]
+
+from run_eval import build_retrievers, pieces, squash  # noqa: E402
+from section_zero.core.config import Settings  # noqa: E402
+from section_zero.rag.embeddings.gemini import is_rate_limit, wait_for  # noqa: E402
+from section_zero.rag.generation.gemini import build_writer  # noqa: E402
+from section_zero.rag.generation.prompt import SYSTEM  # noqa: E402
+from section_zero.rag.pipeline import Pipeline  # noqa: E402
+from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
+from section_zero.rag.retrieval.search import within_budget  # noqa: E402
+
+SIZES = {"one place": 12, "two places": 6, "generated": 4, "refuse": 10}
+ATTEMPTS = 4
+
+
+def group(question: dict) -> str:
+    if question["expect_refusal"]:
+        return "refuse"
+    if "also_needs" in question:
+        return "two places"
+    return "one place" if question["wording"] == "taxpayer" else "generated"
+
+
+def choose(questions: list[dict]) -> list[dict]:
+    """Training questions spread evenly over each group; the same every run."""
+    chosen = []
+    for name, size in SIZES.items():
+        pool = [q for q in questions if group(q) == name and q["split"] == "train"]
+        chosen += [pool[i * len(pool) // size] for i in range(min(size, len(pool)))]
+    return chosen
+
+
+def right_provisions(question: dict, answer: dict) -> bool:
+    """Whether every provision the question needs is cited."""
+    cited = {c["parent_id"] for claim in answer["claims"] for c in claim["citations"]}
+    return all(piece["expect_record"] in cited for piece in pieces(question))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--show", action="store_true")
+    parser.add_argument("--workers", type=int, default=3)
+    args = parser.parse_args()
+
+    settings = Settings.from_env()
+    documents = load_documents(settings.chunks_path)
+    where = argparse.Namespace(collection=None, qdrant_url=None)
+    retriever = dict(build_retrievers(["hybrid"], documents, where))["hybrid"]
+    pipeline = Pipeline(retriever, build_writer(settings), settings.answer_model,
+                        settings.context_tokens)
+
+    version = hashlib.sha256(SYSTEM.encode()).hexdigest()[:8]
+    path = Path(f"data/answers/{settings.answer_model}_{settings.context_tokens}_{version}.jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    done = {}
+    if path.exists():
+        done = {r["id"]: r for r in map(json.loads, path.open(encoding="utf-8"))}
+
+    questions = choose([json.loads(line) for line in (ROOT / "evals/golden.jsonl").open()])
+
+    def ask(question: dict) -> dict:
+        for attempt in range(ATTEMPTS):
+            started = time.time()
+            try:
+                answer = pipeline.answer(question["question"]).model_dump()
+                return {"id": question["id"], "seconds": round(time.time() - started, 1),
+                        "attempts": attempt + 1, **answer}
+            except Exception as error:
+                busy = is_rate_limit(error) or any(code in str(error) for code in ("503", "504"))
+                if not busy or attempt == ATTEMPTS - 1:
+                    return {"id": question["id"], "error": str(error)[:300]}
+                time.sleep(wait_for(error, attempt))
+
+    failed = []
+    with ThreadPoolExecutor(args.workers) as pool, path.open("a", encoding="utf-8") as out:
+        for result in pool.map(ask, [q for q in questions if q["id"] not in done]):
+            if "error" in result:
+                failed.append(result)
+                continue
+            done[result["id"]] = result
+            out.write(json.dumps(result, ensure_ascii=False) + "\n")
+            out.flush()
+
+    print(f"{settings.answer_model}, {settings.context_tokens} tokens of law text, {path}")
+    for name in SIZES:
+        rows = [(q, done[q["id"]]) for q in questions if group(q) == name and q["id"] in done]
+        if name == "refuse":
+            good = sum(a["status"] in ("not_covered", "advice") for _, a in rows)
+            print(f"{name:11s} {good}/{len(rows)} refused")
+            continue
+        answered = sum(a["status"] == "answered" for _, a in rows)
+        cited = sum(right_provisions(q, a) for q, a in rows)
+        found = sum(all(any(squash(p["answer_contains"]) in squash(d.metadata["text"]) for d in
+                            within_budget(retriever.invoke(q["question"]), settings.context_tokens))
+                        for p in pieces(q)) for q, _ in rows)
+        print(f"{name:11s} {found}/{len(rows)} found by search, {answered} answered, "
+              f"{cited} cite every provision needed")
+    answers = [done[q["id"]] for q in questions if q["id"] in done]
+    removed = sum(len(a["removed"]) for a in answers)
+    total = removed + sum(len(a["claims"]) for a in answers)
+    times = sorted(a["seconds"] for a in answers) or [0]
+    print(f"claims: {total}, of which {removed} removed because a quote was not in the source")
+    print(f"answers that needed more than one attempt: {sum(a['attempts'] > 1 for a in answers)}")
+    print(f"seconds per answer: median {times[len(times) // 2]}, slowest {times[-1]}")
+
+    for q in questions:
+        a = done.get(q["id"])
+        if a and (args.show or a["removed"]
+                  or (group(q) == "refuse") != (a["status"] in ("not_covered", "advice"))
+                  or (group(q) != "refuse" and not right_provisions(q, a))):
+            needs = [p["expect_record"] for p in pieces(q)] if group(q) != "refuse" else []
+            print(f"\n{q['id']} [{a['status']}] {q['question']}  needs {needs}")
+            for claim in a["claims"]:
+                print(f"  - {claim['text']}  <{'; '.join(c['label'] for c in claim['citations'])}>")
+            for text in a["removed"]:
+                print(f"  x {text['text']}  <{[q['quote'] for q in text['quotes']]}>")
+    for f in failed:
+        print(f"\nFAILED {f['id']}: {f['error']}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

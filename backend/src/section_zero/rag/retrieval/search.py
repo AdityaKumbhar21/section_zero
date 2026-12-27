@@ -70,6 +70,17 @@ def hybrid_retriever(
     )
 
 
+def within_budget(documents: Sequence[Document], budget: int) -> list[Document]:
+    """The results, in order, that fit in this many tokens."""
+    kept, used = [], 0
+    for document in documents:
+        used += int(document.metadata.get("n_tokens") or 0)
+        if used > budget:
+            break
+        kept.append(document)
+    return kept
+
+
 def check_index_matches(store, documents: Sequence[Document], collection: str) -> None:
     """Raise if the collection is empty, or holds a different number of chunks
     than this file. Scoring a file the index was not built from would read as

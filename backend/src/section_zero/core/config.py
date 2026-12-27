@@ -1,4 +1,4 @@
-"""Settings for the embedding and index steps.
+"""Settings for the index, search and answer steps.
 
 Values come from the environment (a .env file is loaded if present), so no
 secret is ever written into the repository. Everything has a default except
@@ -43,10 +43,15 @@ DEFAULT_RPM = 90          # requests per minute
 DEFAULT_BATCH_TOKENS = 9_000
 DEFAULT_BATCH_TEXTS = 25   # ~9,000 tokens at the corpus average of 346
 
+# The model that writes answers, and how much law text it is given. At 6,000
+# tokens search finds 99.4% of one-place taxpayer answers (docs/PLAN.md).
+DEFAULT_ANSWER_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_CONTEXT_TOKENS = 6_000
+
 
 @dataclass(frozen=True)
 class Settings:
-    """Everything the index build needs to know."""
+    """Everything the pipeline needs to know."""
 
     gemini_api_key: str = ""
     embedding_model: str = DEFAULT_MODEL
@@ -60,6 +65,9 @@ class Settings:
     requests_per_minute: int = DEFAULT_RPM
     batch_texts: int = DEFAULT_BATCH_TEXTS
     batch_tokens: int = DEFAULT_BATCH_TOKENS
+
+    answer_model: str = DEFAULT_ANSWER_MODEL
+    context_tokens: int = DEFAULT_CONTEXT_TOKENS
 
     chunks_path: Path = Path("data/chunks/chunks.jsonl")
 
@@ -80,6 +88,8 @@ class Settings:
             requests_per_minute=num("EMBEDDING_RPM", DEFAULT_RPM),
             batch_texts=num("EMBEDDING_BATCH_TEXTS", DEFAULT_BATCH_TEXTS),
             batch_tokens=num("EMBEDDING_BATCH_TOKENS", DEFAULT_BATCH_TOKENS),
+            answer_model=os.getenv("ANSWER_MODEL") or DEFAULT_ANSWER_MODEL,
+            context_tokens=num("ANSWER_CONTEXT_TOKENS", DEFAULT_CONTEXT_TOKENS),
         )
 
     def require_key(self) -> str:
