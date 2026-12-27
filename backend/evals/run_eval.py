@@ -35,7 +35,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
+from section_zero.rag.retrieval.linked import LinkedRetriever, load_heading_links  # noqa: E402
 from section_zero.rag.retrieval.search import (  # noqa: E402
+    HYBRID_DEPTH,
     check_index_matches,
     hybrid_retriever,
     keyword_retriever,
@@ -43,6 +45,9 @@ from section_zero.rag.retrieval.search import (  # noqa: E402
 )
 
 KS = (1, 3, 5, 10)
+# The same comparison by amount of text: is the answer in the first N tokens?
+# Counting results instead would favour a search that returns longer chunks.
+BUDGETS = (3000, 4000)
 
 
 def squash(text: str) -> str:
@@ -54,6 +59,17 @@ def pieces(question: dict) -> list[dict]:
     """The provisions a full answer needs: one, or two for `also_needs`."""
     extra = question.get("also_needs")
     return [question, extra] if extra else [question]
+
+
+def within_budget(documents, budget: int) -> list:
+    """The results, in order, that fit in this many tokens."""
+    kept, used = [], 0
+    for document in documents:
+        used += int(document.metadata.get("n_tokens") or 0)
+        if used > budget:
+            break
+        kept.append(document)
+    return kept
 
 
 def rank_of_last(ranks: list[int | None]) -> int | None:
@@ -75,11 +91,18 @@ def score(
         and (places is None or len(pieces(q)) == places)
     ]
     hits = {f"record@{k}": 0 for k in KS} | {f"answer@{k}": 0 for k in KS}
+    hits |= {f"answer@{budget}t": 0 for budget in BUDGETS}
     reciprocal = 0.0
     misses: list[dict] = []
 
     for question in asked:
-        found = retriever.invoke(question["question"])[: max(KS)]
+        everything = retriever.invoke(question["question"])
+        found = everything[: max(KS)]
+        for budget in BUDGETS:
+            texts = [squash(str(d.metadata.get("text") or ""))
+                     for d in within_budget(everything, budget)]
+            if all(any(squash(p["answer_contains"]) in t for t in texts) for p in pieces(question)):
+                hits[f"answer@{budget}t"] += 1
         record_ranks, answer_ranks = [], []
         for piece in pieces(question):
             want_record = piece["expect_record"]
@@ -137,7 +160,7 @@ def build_retrievers(modes, documents, args):
     """One (name, retriever) pair per search mode asked for."""
     out = []
     store = None
-    if {"vector", "hybrid"} & set(modes):
+    if {"vector", "hybrid", "linked"} & set(modes):
         from dataclasses import replace
 
         from section_zero.core.config import Settings
@@ -155,11 +178,15 @@ def build_retrievers(modes, documents, args):
 
     for mode in modes:
         if mode == "keyword":
-            out.append(("keyword", keyword_retriever(documents, k=max(KS))))
+            out.append(("keyword", keyword_retriever(documents, k=HYBRID_DEPTH)))
         elif mode == "vector":
-            out.append(("vector", vector_retriever(store, k=max(KS))))
+            out.append(("vector", vector_retriever(store, k=HYBRID_DEPTH)))
         elif mode == "hybrid":
             out.append(("hybrid", hybrid_retriever(documents, store, k=max(KS))))
+        elif mode == "linked":
+            base = hybrid_retriever(documents, store, k=max(KS))
+            links = load_heading_links("data/parsed/links.jsonl")
+            out.append(("linked", LinkedRetriever.build(base, store, documents, links)))
     return out
 
 
@@ -170,7 +197,7 @@ def main(argv=None) -> int:
     ap.add_argument("chunks", nargs="+", type=Path)
     ap.add_argument("--golden", type=Path, default=Path("evals/golden.jsonl"))
     ap.add_argument("--search", nargs="+", default=["keyword"],
-                    choices=("keyword", "vector", "hybrid"))
+                    choices=("keyword", "vector", "hybrid", "linked"))
     ap.add_argument("--collection", default=None)
     ap.add_argument("--qdrant-url", default=None)
     ap.add_argument("--split", choices=("train", "holdout"), default=None)
@@ -202,6 +229,8 @@ def main(argv=None) -> int:
         f"{label:{width}s} {'chunks':>7s} "
         + " ".join(f"{'ans@' + str(k):>7s}" for k in KS)
         + " "
+        + " ".join(f"{'ans@' + str(b) + 't':>9s}" for b in BUDGETS)
+        + " "
         + " ".join(f"{'rec@' + str(k):>7s}" for k in KS)
         + f" {'MRR':>6s}"
     )
@@ -210,6 +239,7 @@ def main(argv=None) -> int:
     for r in rows:
         line = f"{r['file'] + ' / ' + r['search']:{width}s} {r['chunks']:7d} "
         line += " ".join(f"{r['rates'][f'answer@{k}']:6.1%} " for k in KS)
+        line += " ".join(f"{r['rates'][f'answer@{b}t']:8.1%} " for b in BUDGETS)
         line += " ".join(f"{r['rates'][f'record@{k}']:6.1%} " for k in KS)
         line += f"{r['mrr']:6.3f}"
         print(line)

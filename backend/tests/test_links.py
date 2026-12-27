@@ -50,7 +50,17 @@ def test_the_act_never_cites_our_rules():
 
 def test_clauses_and_table_rows_are_kept():
     ref = find_references("section 393(1) [Table: Sl. No. 5(ii)]", "act_2025")[0]
-    assert (ref.clauses, ref.row) == ("(1)", "5")
+    assert (ref.clauses, ref.rows) == ("(1)", ("5",))
+
+
+@pytest.mark.parametrize("text,rows", [
+    ("Schedule III [Table: Sl. Nos. 12 and 13]", ("12", "13")),
+    ("Schedule II (Table: Sl. No. 3 or 4)", ("3", "4")),
+    ("section 286(1) [Table: Sl. Nos. 1 to 5]", ("1", "2", "3", "4", "5")),
+    ("Schedule III", ()),
+])
+def test_every_row_named_is_kept(text, rows):
+    assert find_references(text, "act_2025")[0].rows == rows
 
 
 def test_a_quantity_after_a_section_is_not_a_section():
@@ -75,8 +85,8 @@ RECORDS = [
 
 def test_a_heading_link_joins_the_rule_to_the_schedule_it_completes():
     links, unmatched = build_links(RECORDS)
-    assert [(x["from"], x["to"], x["where"], x["row"]) for x in links] == [
-        ("rules_2026:279", "act_2025:schedule-III", "heading", "11")
+    assert [(x["from"], x["to"], x["where"], x["rows"]) for x in links] == [
+        ("rules_2026:279", "act_2025:schedule-III", "heading", ["11"])
     ]
     assert [x["to"] for x in unmatched] == ["act_2025:999"]
 

@@ -79,7 +79,7 @@ class Reference:
     kind: str           # section, rule, schedule or appendix
     number: str         # "393", "281A", "III"
     clauses: str = ""   # "(1)(a)"
-    row: str = ""       # "11", from [Table: Sl. No. 11]
+    rows: tuple[str, ...] = ()  # ("12", "13"), from [Table: Sl. Nos. 12 and 13]
     in_range: bool = False  # only implied, by "sections 26 to 54"
     mention: str = ""   # the words it was read from
 
@@ -94,9 +94,15 @@ def _kind(word: str) -> str:
     return "appendix" if word.startswith("append") else word.rstrip("s")
 
 
-def _row(text: str) -> str:
-    found = re.search(r"Sl\. ?Nos?\. ?(\d+[A-Z]?)", text)
-    return found.group(1) if found else ""
+def _rows(text: str) -> tuple[str, ...]:
+    """The table rows named: "Sl. No. 5(ii)" is row 5, "Sl. Nos. 1 to 3" is three."""
+    _, named, after = re.sub(r"\([^()]*\)", "", text.strip("[( )]")).partition("Sl. No")
+    rows: list[str] = []
+    for join, row in re.findall(r"(to )?\b(\d+[A-Z]?)\b", after if named else ""):
+        if join and rows and rows[-1].isdigit() and row.isdigit():
+            rows += [str(n) for n in range(int(rows[-1]) + 1, int(row))]
+        rows.append(row)
+    return tuple(rows)
 
 
 def find_references(text: str, doc: str) -> list[Reference]:
@@ -122,7 +128,7 @@ def find_references(text: str, doc: str) -> list[Reference]:
                 for between in range(int(previous) + 1, int(number)):
                     out.append(Reference(kind, str(between), in_range=True, mention=group[0]))
             out.append(Reference(
-                kind, number, part["clauses"].strip(), _row(part["row"]), mention=group[0]
+                kind, number, part["clauses"].strip(), _rows(part["row"]), mention=group[0]
             ))
             previous = number if number.isdigit() else None
     return out
@@ -148,7 +154,7 @@ def build_links(records: list[dict]) -> tuple[list[dict], list[dict]]:
                 target = _target(ref)
                 row = {
                     "from": source, "to": target, "where": where, "clauses": ref.clauses,
-                    "row": ref.row, "in_range": ref.in_range, "mention": ref.mention,
+                    "rows": list(ref.rows), "in_range": ref.in_range, "mention": ref.mention,
                 }
                 if (source, target) in NOT_OURS:
                     unused.discard((source, target))
@@ -156,7 +162,7 @@ def build_links(records: list[dict]) -> tuple[list[dict], list[dict]]:
                 if target not in known:
                     unmatched.append(row)
                 elif target != source:
-                    links.setdefault((source, target, where, ref.clauses, ref.row), row)
+                    links.setdefault((source, target, where, ref.clauses, ref.rows), row)
     present = {source for source, _ in unused} & known
     if present:
         raise ValueError(f"NOT_OURS entries that no longer match, re-read them: {sorted(present)}")
