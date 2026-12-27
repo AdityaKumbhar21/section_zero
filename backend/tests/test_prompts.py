@@ -59,3 +59,12 @@ def test_every_checklist_entry_is_a_real_question():
     points = json.loads((EVALS / "key_points.json").read_text(encoding="utf-8"))
     ids = {json.loads(line)["id"] for line in (EVALS / "golden.jsonl").open(encoding="utf-8")}
     assert {k for k in points if not k.startswith("_")} <= ids
+
+
+@pytest.mark.parametrize("mode", ["taxpayer", "ca"])
+def test_version_e_has_its_four_parts_in_order_and_gets_the_names(mode):
+    text = build("e", mode).prompt.invoke(
+        {"sources": "[1] a rule", "question": "why?", "names": '- "HRA" means x'}).to_string()
+    parts = ["# 1. Role", "# 2. What to do with the data", "# 3. Answer format",
+             "# 4. Guardrails", "[1] a rule", '"HRA" means x', "why?"]
+    assert [text.index(p) for p in parts] == sorted(text.index(p) for p in parts)
