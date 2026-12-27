@@ -56,6 +56,18 @@ def choose(questions: list[dict]) -> list[dict]:
     return chosen
 
 
+def choose_unseen(questions: list[dict], one_place: int = 8, two_places: int = 4) -> list[dict]:
+    """Taxpayer-worded training questions no prompt was tuned on, spread evenly."""
+    seen = {q["id"] for q in choose(questions)}
+    chosen = []
+    for name, size in (("one place", one_place), ("two places", two_places)):
+        pool = [q for q in questions
+                if group(q) == name and q["split"] == "train" and q["id"] not in seen]
+        # Starts half a step in, so it is not always the first of each topic.
+        chosen += [pool[(2 * i + 1) * len(pool) // (2 * size)] for i in range(size)]
+    return chosen
+
+
 def right_provisions(question: dict, answer: dict) -> bool:
     """Whether every provision the question needs is cited."""
     cited = {c["parent_id"] for claim in answer["claims"] for c in claim["citations"]}

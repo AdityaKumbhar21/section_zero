@@ -17,6 +17,9 @@ UNITS = {"thousand": 10**3, "lakh": 10**5, "crore": 10**7}
 # "third" is left out: "a third party" is not a number.
 ORDINALS = {"tenth": 10, "eleventh": 11, "twelfth": 12, "fifteenth": 15, "twentieth": 20,
             "thirtieth": 30}
+# Only after a ten, as in "thirty-first".
+LAST_PART = {w: n for n, w in enumerate(
+    "first second third fourth fifth sixth seventh eighth ninth".split(), 1)}
 
 _ONE = "|".join(sorted(ONES, key=len, reverse=True))
 _TEN = "|".join(TENS)
@@ -60,6 +63,8 @@ def in_digits(text: str) -> str:
     "one lakh fifty thousand" all become 150000, and "ten per cent" becomes 10%."""
     text = re.sub(r"(?<=\d),(?=\d)", "", text.lower())
     text = re.sub(r"\s*\b(?:per cent|percent)\b", "%", re.sub(r"\s+", " ", text))
+    text = re.sub(rf"\b({_TEN})[- ]({'|'.join(LAST_PART)})\b",
+                  lambda m: f"{TENS[m[1]] + LAST_PART[m[2]]}th", text)
     text = re.sub(r"\b(?:" + "|".join(ORDINALS) + r")\b", lambda m: f"{ORDINALS[m[0]]}th", text)
 
     def digits(match: re.Match) -> str:

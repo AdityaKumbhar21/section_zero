@@ -24,11 +24,16 @@ LIST_LABEL = re.compile(r"(?<![\w)])\((?:[a-z]{1,5}|\d{1,3})\)(?=\s)", re.I)
 # "; or ..." after a list item: the dots stand for the items skipped.
 SKIPPED_ITEMS = re.compile(r";\s*(or|and)?\s*(?:\.{3}|\u2026)")
 
+# "or(b)": the model drops the space the law prints before a list label.
+JOINED_LABEL = re.compile(r"\b(and|or)(?=\([a-z\d]{1,5}\)\s)", re.I)
+# "...; or" at the end of a quote, where the next list item was left off.
+TRAILING_JOIN = re.compile(r"[;,]\s*(?:and|or)\s*$", re.I)
+
 
 def plain(text: str) -> str:
     """Only letters, digits and signs that change meaning, so line breaks, dashes,
     quote marks and list labels do not matter."""
-    return " ".join(re.findall(r"[a-z]+|\d+|[%()]", LIST_LABEL.sub(" ", text).lower()))
+    return " ".join(re.findall(r"[a-z]+|\d+|[%()]", LIST_LABEL.sub(" ", JOINED_LABEL.sub(r"\1 ", text)).lower()))
 
 
 def is_in(quote: str, source: str) -> bool:
@@ -39,6 +44,7 @@ def is_in(quote: str, source: str) -> bool:
         return False
     if f" {wanted} " in text:
         return True
+    quote = TRAILING_JOIN.sub("", quote.replace("--", "\u2014"))
     quote = SKIPPED_ITEMS.sub(lambda m: f" {m[1] or ''}; ", quote)
     start = 0
     for part in filter(None, map(plain, re.split(r"[;:\u2014]", quote))):

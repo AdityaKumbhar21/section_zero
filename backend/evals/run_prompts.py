@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "evals")]
 
 from prompt_versions import MODES, build  # noqa: E402
-from run_answers import choose, group, right_provisions, with_retries  # noqa: E402
+from run_answers import choose, choose_unseen, group, right_provisions, with_retries  # noqa: E402
 from run_eval import build_retrievers  # noqa: E402
 from langchain_core.rate_limiters import InMemoryRateLimiter  # noqa: E402
 from section_zero.core.config import Settings  # noqa: E402
@@ -153,6 +153,8 @@ def main() -> int:
     parser.add_argument("--baseline", nargs="*", type=Path, default=[], metavar="FILE",
                         help="answers saved by run_answers.py, shown first as `before`")
     parser.add_argument("--mode", choices=MODES, default="taxpayer")
+    parser.add_argument("--questions", choices=("tuned", "unseen"), default="tuned",
+                        help="tuned: the 32 used to write the prompts; unseen: 12 others")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--minutes", type=float, default=9, help="stop starting work after this")
@@ -163,7 +165,8 @@ def main() -> int:
     documents = load_documents(settings.chunks_path)
     where = argparse.Namespace(collection=None, qdrant_url=None)
     retriever = dict(build_retrievers(["hybrid"], documents, where))["hybrid"]
-    questions = choose([json.loads(line) for line in (ROOT / "evals/golden.jsonl").open()])
+    pick = choose_unseen if args.questions == "unseen" else choose
+    questions = pick([json.loads(line) for line in (ROOT / "evals/golden.jsonl").open()])
     points = json.loads((ROOT / "evals/key_points.json").read_text(encoding="utf-8"))
     sources = {q["id"]: within_budget(retriever.invoke(q["question"]), settings.context_tokens)
                for q in questions}

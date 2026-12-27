@@ -6,7 +6,7 @@ import pytest
 from langchain_core.documents import Document
 
 from section_zero.rag.citations.check import check
-from section_zero.rag.citations.figures import in_digits, unsupported_numbers
+from section_zero.rag.citations.figures import in_digits, numbers, unsupported_numbers
 from section_zero.schemas.answer import Draft
 
 
@@ -53,3 +53,9 @@ def test_a_statement_with_a_wrong_number_is_removed_but_the_questions_numbers_ar
     kept, removed = check(draft, [source], "I earn 13 lakh. What is my top rate?")
     assert [c.text for c in kept] == ["On 13 lakh, the top rate is 15%."]
     assert removed[0].reason == "number not in the cited text: 25"
+
+
+def test_a_date_in_words_is_the_same_as_in_digits():
+    assert numbers("the thirty-first of August") == {"31"}
+    assert not unsupported_numbers("by the thirty-first of August", "31st August.")
+    assert unsupported_numbers("by the thirty-first of August", "30th August.") == {"31"}
