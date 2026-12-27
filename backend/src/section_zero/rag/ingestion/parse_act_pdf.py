@@ -32,6 +32,8 @@ from pathlib import Path
 
 import pymupdf  # PyMuPDF
 
+from section_zero.rag.ingestion.pdf_text import is_marker, sized_lines
+
 ACT_LABEL = "Income-tax Act, 2025"
 ACT_URL = "https://www.incometaxindia.gov.in/income-tax-act-2025"
 
@@ -67,8 +69,6 @@ SEE_SECTION = re.compile(r"^\[\s*See\s+(.*?)\]$", re.IGNORECASE)
 AMENDMENT_NOTE = re.compile(
     r"^\d+[a-z]?\.\s+(Sub|Subs|Omtt|Omitted|Ins|Inserted|Added|Re-?numbered|Items?|Clauses?|Words?)\b"
 )
-# A footnote reference printed on its own line in the body: "1", "2", "3a"
-STRAY_MARKER = re.compile(r"^\d{1,2}[a-z]?$")
 # Lines that start a new logical paragraph
 # A clause marker is followed by a space or ends the line; "(22)(iii)(A)" at the
 # start of a wrapped line is a cross-reference, not a new clause.
@@ -78,41 +78,42 @@ PARA_START = re.compile(r"^(\[?\(\w{1,6}\)(\s|$)|\[?\d+[A-Za-z]*\.\s|\*|where,|T
 ENDS_CLAUSE = re.compile(r"([;:—]|;\s*(or|and))$")
 
 
-def page_lines(page) -> tuple[list[str], int | None, int | None]:
-    """Return (body lines, k, n) for one PDF page, with the footer removed."""
-    # Remove invisible characters (soft hyphen, zero-width spaces, BOM) that the
-    # PDF sometimes carries, e.g. "473.\xad Whoever ...".
-    raw = re.sub(r"[\u00ad\u200b\u200c\u200d\ufeff]", "", page.get_text())
-    lines = [ln.replace("\u00a0", " ").strip() for ln in raw.splitlines()]
-    lines = [ln for ln in lines if ln]
+def page_lines(page) -> tuple[list[str], int | None, int | None, int]:
+    """Return (body lines, k, n, markers removed) for one PDF page, with the
+    footer and the small-print footnote reference numbers removed."""
     k = n = None
+    markers = 0
     body = []
-    for ln in lines:
+    for ln, size in sized_lines(page):
         m = FOOTER_PAGE.match(ln)
         if m:
             k, n = int(m.group(1)), int(m.group(2))
             continue
         if any(p.match(ln) for p in FOOTER_LINES):
             continue
+        if is_marker(ln, size):
+            markers += 1
+            continue
         body.append(ln)
-    return body, k, n
+    return body, k, n, markers
 
 
 def group_pages(doc) -> list[dict]:
     """Group consecutive pages into sections using the 'Page k of n' footers."""
     groups, current = [], None
     for i, page in enumerate(doc):
-        body, k, n = page_lines(page)
+        body, k, n, markers = page_lines(page)
         if k is None:
             raise ValueError(f"PDF page {i + 1}: no 'Page k of n' footer found")
         if k == 1:
-            current = {"pages": [], "expected_pages": n, "lines": [], "images": 0}
+            current = {"pages": [], "expected_pages": n, "lines": [], "images": 0, "markers": 0}
             groups.append(current)
         if current is None:
             raise ValueError(f"PDF page {i + 1}: continuation page before any section start")
         current["pages"].append(i + 1)
         current["lines"].extend(body)
         current["images"] += len(page.get_images())
+        current["markers"] += markers
     return groups
 
 
@@ -135,9 +136,9 @@ def join_wrapped(lines: list[str]) -> list[str]:
     return out
 
 
-def split_footnotes(lines: list[str]) -> tuple[list[str], list[str], int]:
-    """Separate amendment notes, '*' notes and stray reference numbers from the body."""
-    body, footnotes, markers = [], [], 0
+def split_footnotes(lines: list[str]) -> tuple[list[str], list[str]]:
+    """Separate amendment notes and '*' notes from the body."""
+    body, footnotes = [], []
     in_notes = False
     for ln in lines:
         if AMENDMENT_NOTE.match(ln):
@@ -150,11 +151,8 @@ def split_footnotes(lines: list[str]) -> tuple[list[str], list[str], int]:
         if ln.startswith("*") and not ln.startswith("**"):
             footnotes.append(ln)
             continue
-        if STRAY_MARKER.match(ln):
-            markers += 1
-            continue
         body.append(ln)
-    return body, footnotes, markers
+    return body, footnotes
 
 
 def parse_schedule(group: dict, start: int) -> dict:
@@ -192,7 +190,7 @@ def parse_schedule(group: dict, start: int) -> dict:
     # Body lines are kept as they are: schedules are mostly tables, and joining
     # wrapped lines across table columns would scramble them. Chunk them later
     # by "Sl. No." row or by paragraph.
-    body, footnotes, _ = split_footnotes(part_lines + lines[i:])
+    body, footnotes = split_footnotes(part_lines + lines[i:])
     text = "\n".join(body)
     return {
         "doc": "act_2025",
@@ -208,7 +206,7 @@ def parse_schedule(group: dict, start: int) -> dict:
         "footnotes": footnotes,
         "has_table": bool(re.search(r"\bTable\b|Sl\.\s*No", text, re.IGNORECASE)),
         "has_image": group["images"] > 0,
-        "footnote_markers_removed": 0,
+        "footnote_markers_removed": group["markers"],
         "pdf_pages": group["pages"],
         "page_count_ok": len(group["pages"]) == group["expected_pages"],
         "source_url": ACT_URL,
@@ -314,7 +312,7 @@ def parse_section(group: dict) -> dict:
     heading = " ".join(heading_lines[-2:]) if len(heading_lines) > 2 else " ".join(heading_lines)
 
     # 3. Split body from footnotes.
-    body, footnotes, markers = split_footnotes(lines[start:])
+    body, footnotes = split_footnotes(lines[start:])
     # Normalise "94 . (1)" / "428.Without" to "94. (1)" / "428. Without".
     if body:
         body[0] = re.sub(r"^(\[?\d+[A-Z]*)\s*\.\s*", r"\1. ", body[0], count=1)
@@ -336,7 +334,7 @@ def parse_section(group: dict) -> dict:
         "footnotes": footnotes,
         "has_table": "TABLE" in text,
         "has_image": group["images"] > 0,   # e.g. a formula printed as a picture
-        "footnote_markers_removed": markers,
+        "footnote_markers_removed": group["markers"],
         "pdf_pages": group["pages"],
         "page_count_ok": len(group["pages"]) == group["expected_pages"],
         "source_url": ACT_URL,

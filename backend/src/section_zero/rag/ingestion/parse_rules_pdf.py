@@ -38,6 +38,8 @@ from pathlib import Path
 
 import pymupdf  # PyMuPDF
 
+from section_zero.rag.ingestion.pdf_text import is_marker, sized_lines
+
 DOC = "rules_2026"
 LABEL = "Income-tax Rules, 2026"
 URL = "https://www.incometaxindia.gov.in/income-tax-rule-2026"
@@ -50,7 +52,6 @@ FOOTER_LINES = (
     re.compile(r"^Ministry of Finance, Government of India$"),
     re.compile(r"^Downloaded/Printed on .* from www\.incometaxindia\.gov\.in"),
 )
-INVISIBLE = re.compile(r"[\u00ad\u200b\u200c\u200d\ufeff]")
 
 # A second banner the Rules PDF carries that the Act PDF does not. Unlike the
 # "Downloaded/Printed on <date> from ..." footer above, this one has no date,
@@ -80,7 +81,6 @@ TITLE_BLOCK = ("INCOME-TAX RULES", "[G.S.R.", "In exercise of powers", "namely")
 AMENDMENT_NOTE = re.compile(
     r"^\d+[a-z]?\.\s+(Sub|Subs|Omtt|Omitted|Ins|Inserted|Added|Re-?numbered|Items?|Clauses?|Words?)\b"
 )
-STRAY_MARKER = re.compile(r"^\d{1,2}[a-z]?$")
 PARA_START = re.compile(r"^(\[?\(\w{1,6}\)(\s|$)|\[?\d+[A-Za-z]*\.\s|\*|where,|Where,|TABLE\b|\[\*\*\*\])")
 ENDS_CLAUSE = re.compile(r"([;:—]|;\s*(or|and))$")
 # A formula line such as "A × " or "Fair market value = (A+B)/C"
@@ -91,12 +91,13 @@ FORMULA_HINT = re.compile(r"\bformula\b|[A-Z]\s*[×x]\s*$|=\s*\(?[A-Z]\b", re.MU
 # Pages -> groups
 # ---------------------------------------------------------------------------
 
-def page_lines(page) -> tuple[list[str], int | None, int | None]:
-    raw = INVISIBLE.sub("", page.get_text())
-    lines = [ln.replace("\u00a0", " ").strip() for ln in raw.splitlines()]
+def page_lines(page) -> tuple[list[str], int | None, int | None, int]:
+    """Return (body lines, k, n, markers removed) for one PDF page, with the
+    footer, banner and small-print footnote reference numbers removed."""
     k = n = None
+    markers = 0
     body = []
-    for ln in lines:
+    for ln, size in sized_lines(page):
         for p in BANNER_INLINE:
             ln = p.sub("", ln).strip()
         if not ln:
@@ -107,24 +108,28 @@ def page_lines(page) -> tuple[list[str], int | None, int | None]:
             continue
         if any(p.match(ln) for p in FOOTER_LINES):
             continue
+        if is_marker(ln, size):
+            markers += 1
+            continue
         body.append(ln)
-    return body, k, n
+    return body, k, n, markers
 
 
 def group_pages(doc) -> list[dict]:
     groups, current = [], None
     for i, page in enumerate(doc):
-        body, k, n = page_lines(page)
+        body, k, n, markers = page_lines(page)
         if k is None:
             raise ValueError(f"PDF page {i + 1}: no 'Page k of n' footer found")
         if k == 1:
-            current = {"pages": [], "expected_pages": n, "lines": [], "images": 0}
+            current = {"pages": [], "expected_pages": n, "lines": [], "images": 0, "markers": 0}
             groups.append(current)
         if current is None:
             raise ValueError(f"PDF page {i + 1}: continuation page before any rule start")
         current["pages"].append(i + 1)
         current["lines"].extend(body)
         current["images"] += len(page.get_images())
+        current["markers"] += markers
     return groups
 
 
@@ -149,8 +154,8 @@ def join_wrapped(lines: list[str]) -> list[str]:
     return out
 
 
-def split_footnotes(lines: list[str]) -> tuple[list[str], list[str], int]:
-    body, footnotes, markers, in_notes = [], [], 0, False
+def split_footnotes(lines: list[str]) -> tuple[list[str], list[str]]:
+    body, footnotes, in_notes = [], [], False
     for ln in lines:
         if AMENDMENT_NOTE.match(ln):
             in_notes = True
@@ -159,11 +164,9 @@ def split_footnotes(lines: list[str]) -> tuple[list[str], list[str], int]:
             footnotes[-1] += " " + ln
         elif ln.startswith("*") and not ln.startswith("**"):
             footnotes.append(ln)
-        elif STRAY_MARKER.match(ln):
-            markers += 1
         else:
             body.append(ln)
-    return body, footnotes, markers
+    return body, footnotes
 
 
 def base_record(group: dict, kind: str, number: str, heading: str, text: str, footnotes: list[str]) -> dict:
@@ -210,7 +213,7 @@ def parse_end_matter(group: dict, start: int, kind: str, number: str) -> dict:
             see = m.group(1).strip()
             i += 1
     title = lines[i] if i < len(lines) else ""
-    body, footnotes, _ = split_footnotes(lines[i + 1:] if title else lines[i:])
+    body, footnotes = split_footnotes(lines[i + 1:] if title else lines[i:])
     rec = base_record(group, kind, number, title, "\n".join(body), footnotes)
     rec.update({
         "chapter_number": "", "chapter_title": "", "part_number": "", "part_title": "",
@@ -244,7 +247,7 @@ def parse_rule(group: dict) -> dict:
         heading_lines.insert(0, ln)
     heading = " ".join(heading_lines[-2:]).strip()
 
-    body, footnotes, markers = split_footnotes(lines[start:])
+    body, footnotes = split_footnotes(lines[start:])
     if body:  # "4 . For" / "5.For" -> "4. For" / "5. For"
         body[0] = re.sub(r"^(\[?\d+[A-Z]*)\s*\.\s*", r"\1. ", body[0], count=1)
     # Some rules put the heading on the number line itself:
@@ -263,7 +266,7 @@ def parse_rule(group: dict) -> dict:
         "chapter_title": chapter_title,
         "part_number": part_number,
         "part_title": part_title,
-        "footnote_markers_removed": markers,
+        "footnote_markers_removed": group["markers"],
     })
     return rec
 
