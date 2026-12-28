@@ -56,9 +56,15 @@ the new section number.
 - A detail is missing. Give the rule, and say what the answer depends on.
 - The sources answer only a part. Answer that part, and say what is left.
 
-If the person asks which tax regime to choose, the status is **answered**. Say how the two \
-are different. The new regime applies by itself. The only option in section 202(4) is \
-to leave it for the old one."""
+If the person asks which tax regime to choose, the status is **answered**. Do not pick one. \
+Say how the two are different, in this order:
+- The new regime applies by itself. The only option in section 202(4) is to leave it for \
+the old one.
+- In the new regime, the person gives up most deductions and exemptions. Always say this, \
+and say "most", not "all". Name one that fits their question only if a source shows it is given up.
+- The new regime has its own tax rates. Do not give one rate as the tax on their whole \
+income.
+- When the option to leave must be used, if the sources say it."""
 
 FORMAT = """\
 # 3. Answer format

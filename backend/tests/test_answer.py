@@ -237,6 +237,7 @@ def test_an_outage_during_the_rewrite_is_an_error():
 def test_the_regime_exception_is_in_the_prompt_and_still_forbids_picking():
     from section_zero.rag.generation.prompt import SYSTEM
     assert "which tax regime to choose" in SYSTEM and "Never say which option is better" in SYSTEM
+    assert "gives up most deductions and exemptions" in SYSTEM
 
 
 def test_the_checker_sees_every_part_of_a_cited_section():
