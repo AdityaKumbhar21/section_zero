@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -12,6 +11,7 @@ from langchain_core.prompt_values import PromptValue
 from section_zero.core.config import Settings
 from section_zero.rag.citations.check import check
 from section_zero.rag.citations.meaning import check_meaning
+from section_zero.rag.generation.names import names_in
 from section_zero.rag.generation.prompt import PROMPT, number_sources, retry_prompt
 from section_zero.rag.retrieval.search import within_budget
 from section_zero.schemas.answer import Answer, Claim, Draft, Removed
@@ -23,12 +23,6 @@ MESSAGES = {
               "your tax. A chartered accountant can.",
     "unverified": "I found related provisions but could not confirm an answer against their text.",
 }
-
-# The model often refuses "should I switch to the new regime?" despite the prompt.
-REGIME_NOT_ADVICE = (
-    'a question about choosing between the tax regimes is "answered", by explaining how they '
-    'differ without picking one. Keep "advice" only if it asks for something else, such as '
-    "working out their tax")
 
 
 @dataclass
@@ -67,15 +61,13 @@ class Pipeline:
         sources = within_budget(self.retriever.invoke(question), self.context_tokens)
         if self.extras:
             sources = [*sources, *self.extras(question, sources)]
-        prompt = PROMPT.invoke({"sources": number_sources(sources), "question": question})
+        prompt = PROMPT.invoke({"sources": number_sources(sources), "question": question,
+                                "names": names_in(question) or "None in this question."})
         draft, first_try = self._write(prompt), []
-        if draft.status == "advice" and re.search(r"\bregimes?\b", question, re.I):
-            first_try = [Removed(text='Status "advice".', quotes=[], reason=REGIME_NOT_ADVICE)]
-            draft = self._write(retry_prompt(prompt, draft, first_try))
         status, claims, removed = draft.status, [], []
         if status == "answered":
             claims, removed = self._check(draft, sources, question)
-            if removed and not claims and not first_try:
+            if removed and not claims:
                 first_try = removed
                 draft = self._write(retry_prompt(prompt, draft, first_try))
                 # A second try that gives up shows no claims, so it stays "unverified":

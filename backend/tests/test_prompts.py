@@ -68,3 +68,9 @@ def test_version_e_has_its_four_parts_in_order_and_gets_the_names(mode):
     parts = ["# 1. Role", "# 2. What to do with the data", "# 3. Answer format",
              "# 4. Guardrails", "[1] a rule", '"HRA" means x', "why?"]
     assert [text.index(p) for p in parts] == sorted(text.index(p) for p in parts)
+
+
+def test_the_app_uses_version_e():
+    blank = {"sources": "S", "question": "Q", "names": "N"}
+    app, e, old = (build(n).prompt.invoke(blank).to_string() for n in ("current", "e", "old"))
+    assert app == e != old

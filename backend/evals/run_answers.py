@@ -112,7 +112,7 @@ def main() -> int:
 
     version = hashlib.sha256((SYSTEM + RETRY + "whole cited sections, extras" + CHECK_SYSTEM
                               + NAMES_PATH.read_text(encoding="utf-8") + settings.check_model
-                              + settings.check_thinking).encode()).hexdigest()[:8]
+                              + settings.check_thinking + settings.answer_thinking).encode()).hexdigest()[:8]
     path = Path(f"data/answers/{settings.answer_model}_{settings.context_tokens}_{version}.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
     done = {}

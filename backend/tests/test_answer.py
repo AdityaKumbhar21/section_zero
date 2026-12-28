@@ -236,7 +236,7 @@ def test_an_outage_during_the_rewrite_is_an_error():
 
 def test_the_regime_exception_is_in_the_prompt_and_still_forbids_picking():
     from section_zero.rag.generation.prompt import SYSTEM
-    assert "old and new tax regime" in SYSTEM and "Never say which one is better" in SYSTEM
+    assert "which tax regime to choose" in SYSTEM and "Never say which option is better" in SYSTEM
 
 
 def test_the_checker_sees_every_part_of_a_cited_section():
@@ -256,19 +256,15 @@ def test_the_checker_sees_every_part_of_a_cited_section():
     assert "the other part" in seen[0] and "special allowance" not in seen[0]
 
 
-def test_a_refused_regime_question_is_asked_once_more():
+def test_advice_is_never_pushed_into_an_answer():
+    """A retry for regime questions once turned a correct "advice" into an answer."""
     p, prompts = retrying(draft(status="advice"), GOOD)
-    answer = p.answer("Should I switch to the new regime?")
-    assert answer.status == "answered" and "without picking one" in prompts[1].to_string()
+    assert p.answer("Plan my savings under the new regime").status == "advice" and len(prompts) == 1
 
 
-def test_advice_stands_if_repeated_or_if_no_regime_is_mentioned():
-    p, prompts = retrying(draft(status="advice"), draft(status="advice"), GOOD)
-    assert p.answer("What tax do I owe in the new regime?").status == "advice" and len(prompts) == 2
-    p, prompts = retrying(draft(status="advice"), GOOD)
-    assert p.answer("Which fund should I buy?").status == "advice" and len(prompts) == 1
-
-
-def test_a_regime_question_gets_one_rewrite_in_all():
-    p, prompts = retrying(draft(status="advice"), FAKE, GOOD)
-    assert p.answer("Which regime?").status == "unverified" and len(prompts) == 2
+def test_the_model_is_told_the_everyday_names_in_the_question():
+    p, prompts = retrying(GOOD, GOOD)
+    p.answer("How much HRA is tax free?")
+    p.answer("Repairs?")
+    assert '"HRA" means' in prompts[0].to_string()
+    assert "None in this question." in prompts[1].to_string()

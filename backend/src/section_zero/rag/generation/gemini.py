@@ -26,7 +26,7 @@ def _model(settings: Settings, name: str, schema, thinking: str):
 
 def build_writer(settings: Settings):
     """The model that drafts the answer."""
-    return _model(settings, settings.answer_model, Draft, "low")
+    return _model(settings, settings.answer_model, Draft, settings.answer_thinking)
 
 
 def build_checker(settings: Settings):
