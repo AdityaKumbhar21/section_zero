@@ -38,6 +38,8 @@ CLAUDE.md
 backend/data/raw/
 backend/data/parsed/
 backend/data/chunks/
+# Built from ICAI's booklet, which may not be republished without permission
+backend/data/mappings/
 .venv/
 
 # LangChain indexing notes (hashes, not vectors)
