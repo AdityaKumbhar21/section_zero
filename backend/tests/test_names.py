@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from section_zero.rag.chunking.headers import parent_id
-from section_zero.rag.generation.names import load_names, names_in
+from section_zero.rag.chunking.headers import context_header, parent_id
+from section_zero.rag.generation.names import load_names, names_in, parts_named, records_named
 
 PARSED = Path(__file__).resolve().parents[1] / "data" / "parsed"
 
@@ -44,3 +44,22 @@ def test_every_phrase_is_really_in_the_record_it_names():
             texts[parent_id(record)] = re.sub(r"\s+", " ", f"{record['heading']} {record['text']}")
     wrong = [e["names"][0] for e in load_names() if e["law_says"] not in texts.get(e["record"], "")]
     assert wrong == []
+
+
+def test_farm_land_points_to_the_one_part_of_section_2_about_it():
+    assert parts_named("Selling farmland near my village") == ["act_2025:2:(22)"]
+    assert parts_named("I paid a farmer in cash") == [] and records_named("farm land") == []
+
+
+@pytest.mark.skipif(not (PARSED / "rules_2026.jsonl").exists(), reason="needs the parsed law")
+def test_the_law_says_appendix_ii_is_for_power_companies():
+    def text(doc, number):
+        rows = map(json.loads, (PARSED / f"{doc}.jsonl").open(encoding="utf-8"))
+        return re.sub(r"\s+", " ", next(r["text"] for r in rows if r["number"] == number))
+
+    assert ("undertaking engaged in generation or generation and distribution of power"
+            in text("act_2025", "33"))
+    assert "allowance under section 33(2)" in text("rules_2026", "25")
+    header = context_header({"doc": "rules_2026", "doc_label": "Rules", "kind": "appendix",
+                             "number": "Appendix II", "heading": "Rates"})
+    assert "power" in header

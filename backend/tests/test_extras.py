@@ -103,3 +103,10 @@ def test_a_question_is_embedded_once():
     inner = Counting()
     paced = PacedEmbeddings(inner, Settings(gemini_api_key="x"))
     assert paced.embed_query("penalty") == paced.embed_query("penalty") and inner.calls == 1
+
+
+def test_a_named_part_of_a_long_section_is_added_itself(extras):
+    part = doc("act_2025:2:(22)", "capital asset")
+    extras.chunks["act_2025:2"] = [doc("act_2025:2:(5)", "agricultural income"), part]
+    assert ids(extras("selling farmland", [])) == ["act_2025:2:(22)"]
+    assert extras("selling farmland", [part]) == []

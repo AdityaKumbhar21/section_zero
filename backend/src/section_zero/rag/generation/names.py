@@ -42,4 +42,10 @@ def names_in(question: str) -> str:
 def records_named(question: str) -> list[str]:
     """The sections that hold the rule for the names in the question."""
     return list(dict.fromkeys(e["record"] for _, e in _entries_in(question)
-                              if e["record"] not in ONLY_WORDING))
+                              if e["record"] not in ONLY_WORDING and "part" not in e))
+
+
+def parts_named(question: str) -> list[str]:
+    """The exact chunks that hold the rule, where one part of a long section does."""
+    return list(dict.fromkeys(f"{e['record']}:{e['part']}" for _, e in _entries_in(question)
+                              if "part" in e))

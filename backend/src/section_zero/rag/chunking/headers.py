@@ -26,6 +26,12 @@ _UNIT_PREFIX = re.compile(r"^(Schedule|Appendix)\b", re.I)
 _UNIT_SPLIT = re.compile(r"^(Schedule|Appendix)\s+(.+)$", re.I)
 
 
+# Who a unit is for, where only another provision says so. Appendix II prints no hint
+# that its rates are for power companies; section 33(2) and rule 25(3) do.
+ONLY_FOR = {"rules_2026:appendix-II": "only for an undertaking generating, or generating and "
+                                      "distributing, power, under section 33(2)"}
+
+
 def sentence_case(s: str) -> str:
     """Soften the Act's ALL-CAPS titles; leave mixed-case text untouched.
 
@@ -100,6 +106,8 @@ def context_header(record: dict, trail: str = "") -> str:
     see = record.get("see_section", "").strip()
     if see:
         parts[-1] += f" [see {see}]"
+    if only_for := ONLY_FOR.get(parent_id(record)):
+        parts[-1] += f" ({only_for})"
 
     if trail:
         parts.append(trail)

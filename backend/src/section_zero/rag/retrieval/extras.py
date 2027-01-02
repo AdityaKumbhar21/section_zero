@@ -13,7 +13,7 @@ from typing import Any, Sequence
 
 from langchain_core.documents import Document
 
-from section_zero.rag.generation.names import records_named
+from section_zero.rag.generation.names import parts_named, records_named
 from section_zero.rag.retrieval.linked import covers
 from section_zero.rag.retrieval.old_sections import Found, parent_id
 
@@ -88,6 +88,9 @@ class Extras:
         wanted = [chunk for found in (self.old.find(question) if self.old else [])
                   for chunk in self._renumbered(question, found)
                   if chunk.metadata["chunk_id"] not in have]
+        for part in parts_named(question):
+            wanted += [d for d in self.chunks.get(part.rsplit(":", 1)[0], [])
+                       if d.metadata["chunk_id"] == part and part not in have]
         for record in records_named(question):
             if record not in parents:
                 wanted += self._by_nearness(question, self.chunks.get(record, []))[:1]
