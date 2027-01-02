@@ -19,6 +19,8 @@ What each question carries:
                      and snippet; both must be retrieved to count
     expect_refusal   true when the right behaviour is to say the sources do
                      not cover it
+    expect_explain   true when the answer should set out how the options differ
+                     without picking one; not counted in the search scores
 
 `answer_contains` is what makes chunking strategies comparable: chunk ids
 differ between them, the answer text does not. Nothing is written unless every
@@ -168,6 +170,16 @@ def refusal_questions() -> list[dict]:
     return out
 
 
+def explain_instead(questions: list[dict]) -> None:
+    """One advice question the law can inform: say how the regimes differ."""
+    for question in questions:
+        if question["id"] == "refuse-advice-0":
+            question |= {"expect_record": "act_2025:202",
+                         "answer_contains": "without any exemption or deduction under",
+                         "expect_refusal": False, "expect_explain": True, "category": "explain"}
+            question.pop("refusal_reason")
+
+
 def kept_questions(path: Path) -> list[dict]:
     """The hand-written questions already in the file."""
     if not path.exists():
@@ -213,6 +225,7 @@ def main() -> int:
     questions += heading_questions(rules, "Income-tax Rules, 2026", ("rule",), 15, "rule")
     questions += schedule_row_questions(act, 15)
     questions += refusal_questions()
+    explain_instead(questions)
 
     for i, question in enumerate(questions):
         question.setdefault("expect_refusal", False)

@@ -7,6 +7,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Status = Literal["answered", "not_covered", "advice"]
+# Why sound statements are held back when the first one, the direct answer, fails.
+DIRECT_ANSWER_FAILED = "the direct answer failed a check"
 
 
 class Quote(BaseModel):
@@ -57,5 +59,9 @@ class Answer(BaseModel):
     status: Status | Literal["unverified"]
     claims: list[Claim] = []
     removed: list[Removed] = []
+    # Set only when a first answer failed its checks and a second was written.
+    first_try: list[Removed] = []
+    # Where the old sections named in the question are now. Written by code, not the model.
+    old_sections: list[str] = []
     message: str = ""
     model: str = ""

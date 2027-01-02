@@ -1,0 +1,8 @@
+# Your 20 questions for the fresh test. One question on each line.
+#
+# - Write what you, family or friends would really type. Short, messy and Hinglish are fine.
+# - Don't look at the app, the Act or evals/fresh.jsonl first, and don't try them on the app.
+# - Any income-tax topic. Include 3 or 4 it should refuse (GST, another year, "do it for me").
+# - No answer needed: the right answer is looked up in the law before the app is run.
+# - No names, PAN numbers or other private details: questions are sent to Google's free tier.
+

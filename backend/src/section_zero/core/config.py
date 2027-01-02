@@ -47,6 +47,8 @@ DEFAULT_BATCH_TEXTS = 25   # ~9,000 tokens at the corpus average of 346
 # tokens search finds 99.4% of one-place taxpayer answers (docs/PLAN.md).
 DEFAULT_ANSWER_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_CONTEXT_TOKENS = 6_000
+# On real forum questions, medium made 70 of 98 key points and low 51 (docs/PLAN.md).
+DEFAULT_ANSWER_THINKING = "medium"
 DEFAULT_CHECK_THINKING = "low"
 
 
@@ -68,11 +70,14 @@ class Settings:
     batch_tokens: int = DEFAULT_BATCH_TOKENS
 
     answer_model: str = DEFAULT_ANSWER_MODEL
+    answer_thinking: str = DEFAULT_ANSWER_THINKING
     context_tokens: int = DEFAULT_CONTEXT_TOKENS
     check_model: str = DEFAULT_ANSWER_MODEL
     check_thinking: str = DEFAULT_CHECK_THINKING
 
     chunks_path: Path = Path("data/chunks/chunks.jsonl")
+    links_path: Path = Path("data/parsed/links.jsonl")  # from scripts/build_links.py
+    mapping_path: Path = Path("data/mappings/sections.csv")  # from scripts/build_mapping.py
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -92,6 +97,7 @@ class Settings:
             batch_texts=num("EMBEDDING_BATCH_TEXTS", DEFAULT_BATCH_TEXTS),
             batch_tokens=num("EMBEDDING_BATCH_TOKENS", DEFAULT_BATCH_TOKENS),
             answer_model=os.getenv("ANSWER_MODEL") or DEFAULT_ANSWER_MODEL,
+            answer_thinking=os.getenv("ANSWER_THINKING") or DEFAULT_ANSWER_THINKING,
             context_tokens=num("ANSWER_CONTEXT_TOKENS", DEFAULT_CONTEXT_TOKENS),
             check_model=os.getenv("CHECK_MODEL") or DEFAULT_ANSWER_MODEL,
             check_thinking=os.getenv("CHECK_THINKING") or DEFAULT_CHECK_THINKING,

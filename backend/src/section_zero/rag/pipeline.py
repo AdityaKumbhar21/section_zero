@@ -1,16 +1,21 @@
-"""Question in, checked answer out: search, write, check quotes, check meaning."""
+"""Question in, checked answer out: search, write, check, and rewrite once if it fails."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Sequence
+
+from langchain_core.documents import Document
+from langchain_core.prompt_values import PromptValue
 
 from section_zero.core.config import Settings
 from section_zero.rag.citations.check import check
 from section_zero.rag.citations.meaning import check_meaning
-from section_zero.rag.generation.prompt import PROMPT, number_sources
+from section_zero.rag.generation.names import names_in
+from section_zero.rag.generation.prompt import PROMPT, number_sources, retry_prompt
+from section_zero.rag.retrieval.old_sections import notes
 from section_zero.rag.retrieval.search import within_budget
-from section_zero.schemas.answer import Answer
+from section_zero.schemas.answer import Answer, Claim, Draft, Removed
 
 MESSAGES = {
     "answered": "Applies to income from 1 April 2026. General information, not tax advice.",
@@ -30,6 +35,8 @@ class Pipeline:
     checker: Any
     model_name: str
     context_tokens: int
+    extras: Any = None  # adds what the search results point to; see retrieval/extras.py
+    old: Any = None  # finds old section numbers; see retrieval/old_sections.py
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "Pipeline":
@@ -37,32 +44,57 @@ class Pipeline:
         from section_zero.rag.embeddings.gemini import build_embeddings
         from section_zero.rag.generation.gemini import build_checker, build_writer
         from section_zero.rag.retrieval import qdrant
+        from section_zero.rag.retrieval.extras import Extras
+        from section_zero.rag.retrieval.linked import load_heading_links
         from section_zero.rag.retrieval.documents import load_documents
+        from section_zero.rag.retrieval.old_sections import OldSections
         from section_zero.rag.retrieval.search import check_index_matches, hybrid_retriever
 
         documents = load_documents(settings.chunks_path)
+        old = OldSections.load(settings.mapping_path, documents)
         client = qdrant.build_client(settings)
         store = qdrant.build_store(client, settings, build_embeddings(settings))
         check_index_matches(store, documents, settings.collection)
         return cls(hybrid_retriever(documents, store), build_writer(settings),
-                   build_checker(settings), settings.answer_model, settings.context_tokens)
+                   build_checker(settings), settings.answer_model, settings.context_tokens,
+                   Extras(store, documents, load_heading_links(settings.links_path), old), old)
 
     def answer(self, question: str) -> Answer:
         """Raises if search or the model fails: an outage must not look like
         "the law does not cover this"."""
         sources = within_budget(self.retriever.invoke(question), self.context_tokens)
-        prompt = PROMPT.invoke({"sources": number_sources(sources), "question": question})
-        reply = self.writer.invoke(prompt)
-        draft = reply["parsed"]
-        if draft is None:
-            raise RuntimeError(f"{self.model_name} returned a badly formed answer: "
-                               f"{reply.get('parsing_error')}")
-
+        if self.extras:
+            sources = [*sources, *self.extras(question, sources)]
+        old = notes(self.old.find(question)) if self.old else []
+        prompt = PROMPT.invoke({"sources": number_sources(sources), "question": question,
+                                "names": names_in(question) or "None in this question."})
+        draft, first_try = self._write(prompt), []
         status, claims, removed = draft.status, [], []
         if status == "answered":
-            claims, removed = check(draft, sources)
-            claims, failed = check_meaning(self.checker, question, claims, sources)
-            removed += failed
+            claims, removed = self._check(draft, sources, question)
+            if removed and not claims:
+                first_try = removed
+                draft = self._write(retry_prompt(prompt, draft, first_try))
+                # A second try that gives up shows no claims, so it stays "unverified":
+                # the first try did find something, so "not covered" would mislead.
+                claims, removed = self._check(draft, sources, question)
             status = "answered" if claims else "unverified"
         return Answer(question=question, status=status, claims=claims, removed=removed,
-                      message=MESSAGES[status], model=self.model_name)
+                      first_try=first_try, old_sections=old, message=MESSAGES[status],
+                      model=self.model_name)
+
+    def _write(self, prompt: PromptValue) -> Draft:
+        reply = self.writer.invoke(prompt)
+        if reply["parsed"] is None:
+            raise RuntimeError(f"{self.model_name} returned a badly formed answer: "
+                               f"{reply.get('parsing_error')}")
+        return reply["parsed"]
+
+    def _check(self, draft: Draft, sources: Sequence[Document],
+               question: str) -> tuple[list[Claim], list[Removed]]:
+        """All three checks: quotes and numbers by code, then meaning by a model."""
+        if draft.status != "answered":
+            return [], []
+        claims, removed = check(draft, sources, question)
+        claims, failed = check_meaning(self.checker, question, claims, sources)
+        return claims, removed + failed

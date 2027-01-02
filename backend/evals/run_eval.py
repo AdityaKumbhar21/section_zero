@@ -74,7 +74,7 @@ def score(
     with two pieces is a hit only once both have come back."""
     asked = [
         q for q in questions
-        if not q["expect_refusal"]
+        if not q["expect_refusal"] and not q.get("expect_explain")
         and (split is None or q["split"] == split)
         and (categories is None or q["category"] in categories)
         and (wording is None or q.get("wording", "source") == wording)
