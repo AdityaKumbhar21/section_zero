@@ -269,3 +269,21 @@ def test_the_model_is_told_the_everyday_names_in_the_question():
     p.answer("Repairs?")
     assert '"HRA" means' in prompts[0].to_string()
     assert "None in this question." in prompts[1].to_string()
+
+
+def test_the_scoring_helpers_can_be_joined_to_a_prompt():
+    import sys
+    from pathlib import Path
+
+    from langchain_core.rate_limiters import InMemoryRateLimiter
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
+    from run_fresh import Paced
+    from run_prompts import Replay
+
+    pace = InMemoryRateLimiter(requests_per_second=1000, check_every_n_seconds=0.001)
+    p = pipeline(draft((1, "a sum equal to 30%")))
+    p.checker = Paced(p.checker, pace)
+    assert p.answer("Repairs?").status == "answered"
+    p.checker = Replay([], {})
+    assert p.answer("Repairs?").status == "unverified"  # an unchecked statement is never shown

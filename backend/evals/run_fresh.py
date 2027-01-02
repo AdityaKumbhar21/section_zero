@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "evals")]
 
 from langchain_core.rate_limiters import InMemoryRateLimiter  # noqa: E402
+from langchain_core.runnables import Runnable  # noqa: E402
 from run_answers import with_retries  # noqa: E402
 from run_eval import squash  # noqa: E402
 from run_prompts import PER_MINUTE, points_made  # noqa: E402
@@ -33,13 +34,13 @@ FROZEN = "answers-frozen-1"
 SETS = {"fresh": "new sections", "forum": "real wording"}
 
 
-class Paced:
+class Paced(Runnable):
     """Waits for a slot before each request, and retries when Google is busy."""
 
     def __init__(self, model, pace) -> None:
         self.model, self.pace = model, pace
 
-    def invoke(self, prompt):
+    def invoke(self, prompt, config=None, **kwargs):
         def call():
             self.pace.acquire()
             return self.model.invoke(prompt)

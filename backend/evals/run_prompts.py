@@ -32,6 +32,7 @@ from prompt_versions import MODES, build  # noqa: E402
 from run_answers import choose, choose_unseen, group, right_provisions, with_retries  # noqa: E402
 from run_eval import build_retrievers  # noqa: E402
 from langchain_core.rate_limiters import InMemoryRateLimiter  # noqa: E402
+from langchain_core.runnables import Runnable  # noqa: E402
 from section_zero.core.config import Settings  # noqa: E402
 from section_zero.rag.citations.check import check  # noqa: E402
 from section_zero.rag.citations.figures import in_digits  # noqa: E402
@@ -85,14 +86,14 @@ def claim_key(claim) -> str:
     return json.dumps([claim.text, sorted({c.chunk_id for c in claim.citations})])
 
 
-class Replay:
+class Replay(Runnable):
     """Stands in for the checking model, giving back verdicts already collected."""
 
     def __init__(self, claims, verdicts: dict[str, dict]) -> None:
         self.verdicts = [{**verdicts[claim_key(c)], "statement": n}
                          for n, c in enumerate(claims, 1)]
 
-    def invoke(self, _prompt) -> dict:
+    def invoke(self, _prompt, config=None, **kwargs) -> dict:
         return {"parsed": Verdicts(verdicts=self.verdicts)}
 
 

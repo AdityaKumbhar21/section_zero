@@ -61,13 +61,13 @@ def judge(checker: Any, question: str, claims: Sequence[Claim],
     # option", and only 202(1) shows it is an option to leave the new regime.
     records = {d.metadata["parent_id"] for d in sources if d.metadata["chunk_id"] in cited}
     names = names_in(question)
-    reply = checker.invoke(PROMPT.invoke({
+    reply = (PROMPT | checker).invoke({
         "names": f"EVERYDAY NAMES\n{names}\n\n" if names else "",
         "sources": "\n\n".join(d.page_content for d in sources
                                if d.metadata["parent_id"] in records),
         "question": question,
         "statements": "\n".join(f"{n}. {claim.text}" for n, claim in enumerate(claims, 1)),
-    }))
+    })
     if reply["parsed"] is None:
         raise RuntimeError(f"the meaning check returned a badly formed reply: "
                            f"{reply.get('parsing_error')}")
