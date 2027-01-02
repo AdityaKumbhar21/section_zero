@@ -7,6 +7,7 @@ search results, in space of their own, so they never push one out.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import Any, Sequence
 
@@ -14,19 +15,22 @@ from langchain_core.documents import Document
 
 from section_zero.rag.generation.names import records_named
 from section_zero.rag.retrieval.linked import covers
+from section_zero.rag.retrieval.old_sections import Found, parent_id
 
 # Chosen on the training questions. More results, more space and links in the body
 # text were tried and found no more answers for the space they took.
 SEEDS = 5
 MOST = 3
 ROOM = 1000  # tokens
+PER_OLD = 2  # chunks added for one old number; section 11 became 20 sections
 
 
 class Extras:
     """Finds linked and named provisions, nearest in meaning to the question first."""
 
-    def __init__(self, store: Any, documents: Sequence[Document], links: list[dict]) -> None:
-        self.store = store
+    def __init__(self, store: Any, documents: Sequence[Document], links: list[dict],
+                 old: Any = None) -> None:
+        self.store, self.old = store, old
         self.chunks: dict[str, list[Document]] = defaultdict(list)
         for document in documents:
             self.chunks[document.metadata["parent_id"]].append(document)
@@ -48,6 +52,23 @@ class Extras:
                     found += self.chunks.get(link["from"], [])
         return found
 
+    def _place(self, new: str, row: str) -> list[Document]:
+        """The chunks of a new section, or only those holding the table row."""
+        chunks = self.chunks.get(parent_id(new), [])
+        if not row:
+            return chunks
+        exact = [d for d in chunks if str(d.metadata.get("row")) == row]
+        return exact or [d for d in chunks if re.search(
+            rf"(?m)^\s*{row}\.?(?:\s|$)", d.metadata["text"])] or chunks
+
+    def _renumbered(self, question: str, found: Found) -> list[Document]:
+        """The nearest chunk of each place an old section went, nearest places first,
+        then one of the 2025 Act's own section with that number."""
+        best = [chunk for new, row in found.places
+                for chunk in self._by_nearness(question, self._place(new, row))[:1]]
+        own = self.chunks.get(f"act_2025:{found.also_new}", []) if found.also_new else []
+        return [*self._by_nearness(question, best)[:PER_OLD], *self._by_nearness(question, own)[:1]]
+
     def _by_nearness(self, question: str, chunks: list[Document]) -> list[Document]:
         from qdrant_client import models
 
@@ -60,10 +81,13 @@ class Extras:
         return [ids[d.metadata["chunk_id"]] for d in near]
 
     def __call__(self, question: str, results: Sequence[Document]) -> list[Document]:
-        """The chunks to add after `results`: named provisions first, then linked."""
+        """The chunks to add after `results`: old section numbers first,
+        then named provisions, then linked ones."""
         have = {d.metadata["chunk_id"] for d in results}
         parents = {d.metadata["parent_id"] for d in results}
-        wanted = []
+        wanted = [chunk for found in (self.old.find(question) if self.old else [])
+                  for chunk in self._renumbered(question, found)
+                  if chunk.metadata["chunk_id"] not in have]
         for record in records_named(question):
             if record not in parents:
                 wanted += self._by_nearness(question, self.chunks.get(record, []))[:1]

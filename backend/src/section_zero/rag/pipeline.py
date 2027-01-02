@@ -13,6 +13,7 @@ from section_zero.rag.citations.check import check
 from section_zero.rag.citations.meaning import check_meaning
 from section_zero.rag.generation.names import names_in
 from section_zero.rag.generation.prompt import PROMPT, number_sources, retry_prompt
+from section_zero.rag.retrieval.old_sections import notes
 from section_zero.rag.retrieval.search import within_budget
 from section_zero.schemas.answer import Answer, Claim, Draft, Removed
 
@@ -35,6 +36,7 @@ class Pipeline:
     model_name: str
     context_tokens: int
     extras: Any = None  # adds what the search results point to; see retrieval/extras.py
+    old: Any = None  # finds old section numbers; see retrieval/old_sections.py
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "Pipeline":
@@ -45,15 +47,17 @@ class Pipeline:
         from section_zero.rag.retrieval.extras import Extras
         from section_zero.rag.retrieval.linked import load_heading_links
         from section_zero.rag.retrieval.documents import load_documents
+        from section_zero.rag.retrieval.old_sections import OldSections
         from section_zero.rag.retrieval.search import check_index_matches, hybrid_retriever
 
         documents = load_documents(settings.chunks_path)
+        old = OldSections.load(settings.mapping_path, documents)
         client = qdrant.build_client(settings)
         store = qdrant.build_store(client, settings, build_embeddings(settings))
         check_index_matches(store, documents, settings.collection)
         return cls(hybrid_retriever(documents, store), build_writer(settings),
                    build_checker(settings), settings.answer_model, settings.context_tokens,
-                   Extras(store, documents, load_heading_links(settings.links_path)))
+                   Extras(store, documents, load_heading_links(settings.links_path), old), old)
 
     def answer(self, question: str) -> Answer:
         """Raises if search or the model fails: an outage must not look like
@@ -61,6 +65,7 @@ class Pipeline:
         sources = within_budget(self.retriever.invoke(question), self.context_tokens)
         if self.extras:
             sources = [*sources, *self.extras(question, sources)]
+        old = notes(self.old.find(question)) if self.old else []
         prompt = PROMPT.invoke({"sources": number_sources(sources), "question": question,
                                 "names": names_in(question) or "None in this question."})
         draft, first_try = self._write(prompt), []
@@ -75,7 +80,8 @@ class Pipeline:
                 claims, removed = self._check(draft, sources, question)
             status = "answered" if claims else "unverified"
         return Answer(question=question, status=status, claims=claims, removed=removed,
-                      first_try=first_try, message=MESSAGES[status], model=self.model_name)
+                      first_try=first_try, old_sections=old, message=MESSAGES[status],
+                      model=self.model_name)
 
     def _write(self, prompt: PromptValue) -> Draft:
         reply = self.writer.invoke(prompt)

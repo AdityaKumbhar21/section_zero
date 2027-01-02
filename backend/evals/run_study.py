@@ -109,7 +109,7 @@ def main() -> int:
     pipeline = app.Pipeline.from_settings(settings)
     # Searching is slow on the free tier (24 questions a minute), so its results are kept.
     by_id = {d.metadata["chunk_id"]: d for d in load_documents(settings.chunks_path)}
-    law_path = ROOT / f"data/answers/study_law_{settings.context_tokens}.json"
+    law_path = ROOT / f"data/answers/study_law_old_sections_{settings.context_tokens}.json"
     law = json.loads(law_path.read_text(encoding="utf-8")) if law_path.exists() else {}
     for q in questions:
         if q["question"] not in law:

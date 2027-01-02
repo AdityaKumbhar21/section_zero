@@ -61,5 +61,7 @@ class Answer(BaseModel):
     removed: list[Removed] = []
     # Set only when a first answer failed its checks and a second was written.
     first_try: list[Removed] = []
+    # Where the old sections named in the question are now. Written by code, not the model.
+    old_sections: list[str] = []
     message: str = ""
     model: str = ""

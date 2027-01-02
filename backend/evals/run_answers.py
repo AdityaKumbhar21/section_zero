@@ -32,6 +32,7 @@ from section_zero.rag.pipeline import Pipeline  # noqa: E402
 from section_zero.rag.retrieval.documents import load_documents  # noqa: E402
 from section_zero.rag.retrieval.extras import Extras  # noqa: E402
 from section_zero.rag.retrieval.linked import load_heading_links  # noqa: E402
+from section_zero.rag.retrieval.old_sections import OldSections  # noqa: E402
 from section_zero.rag.retrieval.search import within_budget  # noqa: E402
 
 SIZES = {"one place": 12, "two places": 6, "generated": 4, "refuse": 10}
@@ -100,17 +101,18 @@ def main() -> int:
     documents = load_documents(settings.chunks_path)
     where = argparse.Namespace(collection=None, qdrant_url=None)
     retriever = dict(build_retrievers(["hybrid"], documents, where))["hybrid"]
+    old = OldSections.load(settings.mapping_path, documents)
     extras = Extras(retriever.retrievers[1].vectorstore, documents,
-                    load_heading_links(settings.links_path))
+                    load_heading_links(settings.links_path), old)
     pipeline = Pipeline(retriever, build_writer(settings), build_checker(settings),
-                        settings.answer_model, settings.context_tokens, extras)
+                        settings.answer_model, settings.context_tokens, extras, old)
 
     def sent(question: str) -> list:
         """The chunks the model is given."""
         kept = within_budget(retriever.invoke(question), settings.context_tokens)
         return [*kept, *extras(question, kept)]
 
-    version = hashlib.sha256((SYSTEM + RETRY + "whole cited sections, extras" + CHECK_SYSTEM
+    version = hashlib.sha256((SYSTEM + RETRY + "whole cited sections, extras, old sections" + CHECK_SYSTEM
                               + NAMES_PATH.read_text(encoding="utf-8") + settings.check_model
                               + settings.check_thinking + settings.answer_thinking).encode()).hexdigest()[:8]
     path = Path(f"data/answers/{settings.answer_model}_{settings.context_tokens}_{version}.jsonl")

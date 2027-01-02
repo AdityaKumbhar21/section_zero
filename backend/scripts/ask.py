@@ -38,6 +38,8 @@ def main() -> int:
         for r in answer.removed:
             print(f"  x {r.text}\n    why: {r.reason}")
     print(f"\n{answer.message}")
+    for line in answer.old_sections:
+        print(line)
     for url in sorted({c.source_url for claim in answer.claims for c in claim.citations}):
         print(f"Official text: {url}")
     return 0

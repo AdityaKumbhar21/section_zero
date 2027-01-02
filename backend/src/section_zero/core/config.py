@@ -77,6 +77,7 @@ class Settings:
 
     chunks_path: Path = Path("data/chunks/chunks.jsonl")
     links_path: Path = Path("data/parsed/links.jsonl")  # from scripts/build_links.py
+    mapping_path: Path = Path("data/mappings/sections.csv")  # from scripts/build_mapping.py
 
     @classmethod
     def from_env(cls) -> "Settings":
